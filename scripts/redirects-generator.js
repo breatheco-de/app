@@ -1,8 +1,9 @@
 /* eslint-disable no-undef */
 /* eslint-disable no-param-reassign */
 import axios from 'axios';
-import { BREATHECODE_HOST, isWhiteLabelAcademy, WHITE_LABEL_ACADEMY } from '../src/utils/variables';
+import { BREATHECODE_HOST, WHITE_LABEL_ACADEMY } from '../src/utils/variables';
 import assetLists from '../public/asset-list.json';
+import logoData from '../public/logo.json';
 import { parseQuerys } from '../src/utils/url';
 
 const redirectConfig = {
@@ -94,8 +95,9 @@ const generateAliasRedirects = async (redirects, projects) => {
   return [...objectToAliasList, ...list];
 };
 
+// Skip only when this deployment's academy has its own brand (white_labeled).
 async function generateRedirect() {
-  if (!isWhiteLabelAcademy) {
+  if (!logoData?.white_labeled) {
     console.log('Generating redirects...');
 
     const lessonsList = assetLists.lessons;
