@@ -38,7 +38,7 @@
     "make:assets": "bun ./scripts/generate_assets.js",
     "verify:asset-file": "bun ./scripts/verify-asset-file.js",
     "generate-namespaces": "bun ./scripts/generate-namespaces.js",
-    "generate-files": "bun make:redirect && bun make:sitemap && bun make:syllabus && bun make:iconDict"
+    "generate-files": "bun make:syllabus && bun make:redirect && bun make:sitemap && bun make:iconDict"
   },
   "dependencies": {
     "@chakra-ui/icons": "2.0.19",
