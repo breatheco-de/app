@@ -55,6 +55,11 @@
     "key-details": {
       "host-description": "Base URL of the LLM gateway. Use this host when making requests with this key.",
       "models-description": "A model determines which AI system handles supported requests. You can specify one of these model identifiers when calling the service with this key.",
+      "models-vendor-note": "Some tools, e.g. OpenClaw, may need to specify a provider prefix in models, so you would use litellm/, e.g. litellm/madrid-spain/....",
+      "models-vendor-info-aria": "About the provider prefix",
+      "embedding-models-description": "Embedding models convert text into numerical vectors. Use them for semantic search, RAG, and similarity.",
+      "embedding-label": "Embedding",
+      "embedding-info-aria": "What is an embedding model?",
       "copy-aria": "Copy to clipboard"
     },
     "no-plans": "You don't have any active plans or purchased LLM credits.",
