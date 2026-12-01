@@ -15,6 +15,7 @@ import {
   ModalFooter,
   ModalHeader,
   ModalOverlay,
+  Tooltip,
   useColorModeValue,
   VStack,
 } from '@chakra-ui/react';
@@ -282,20 +283,29 @@ function formatLlmCreditDate(dateValue, lang) {
   return format(parsed, 'PPP', { locale: lang === 'es' ? es : enUS });
 }
 
-function applyVendorPrefixToModels(models, vendorName) {
-  if (!Array.isArray(models) || models.length === 0) return [];
-  const vendor = typeof vendorName === 'string' ? vendorName.trim().toLowerCase() : '';
-  if (!vendor) {
-    return models.map((m) => (typeof m === 'string' ? m : String(m ?? '')));
+function splitModelsByMode(modelsDetail, modelsFallback) {
+  const details = Array.isArray(modelsDetail) ? modelsDetail : [];
+  if (details.length > 0) {
+    const chatModels = [];
+    const embeddingModels = [];
+    details.forEach((item) => {
+      const name = typeof item?.name === 'string' ? item.name.trim() : '';
+      if (!name) return;
+      if (item?.mode === 'embedding') {
+        embeddingModels.push(name);
+      } else {
+        chatModels.push(name);
+      }
+    });
+    return { chatModels, embeddingModels };
   }
-  const prefix = `${vendor}/`;
-  return models.map((model) => {
-    const s = typeof model === 'string' ? model.trim() : String(model ?? '');
-    if (!s) return s;
-    const lower = s.toLowerCase();
-    if (lower.startsWith(`${vendor}/`) || lower === vendor) return s;
-    return `${prefix}${s}`;
-  });
+
+  const fallback = Array.isArray(modelsFallback)
+    ? modelsFallback
+      .map((model) => (typeof model === 'string' ? model.trim() : String(model ?? '').trim()))
+      .filter(Boolean)
+    : [];
+  return { chatModels: fallback, embeddingModels: [] };
 }
 
 function LlmHostCopyRow({
@@ -365,10 +375,19 @@ function LlmModelCopyRow({
   copyAriaLabel,
   inputBackgroundColor,
   inputBorderColor,
+  icon,
+  badgeLabel,
+  infoTooltip,
+  infoAriaLabel,
 }) {
   const { hexColor } = useStyle();
   const copyStripBg = useColorModeValue('gray.200', 'gray.700');
   const copyStripHoverBg = useColorModeValue('gray.300', 'gray.600');
+  const badgeBg = useColorModeValue('blue.50', 'blue.900');
+  const badgeColor = useColorModeValue('#606060', '#A0AEC0');
+  const hasInfo = typeof infoTooltip === 'string' && infoTooltip.trim().length > 0;
+  const hasBadge = typeof badgeLabel === 'string' && badgeLabel.trim().length > 0;
+  const showBadgeArea = hasInfo || hasBadge;
 
   return (
     <InputGroup size="md" width="100%">
@@ -380,7 +399,7 @@ function LlmModelCopyRow({
           justifyContent="center"
           borderRadius="md"
         >
-          <Icon icon="brain" width="22px" height="22px" color="#0097CF" />
+          <Icon icon={icon} width="22px" height="22px" color="#0097CF" />
         </Flex>
       </InputLeftElement>
       <Input
@@ -396,8 +415,89 @@ function LlmModelCopyRow({
         overflow="hidden"
         whiteSpace="nowrap"
         marginRight="50px"
+        paddingRight={showBadgeArea ? '90px' : undefined}
         onClick={onCopy}
       />
+      {showBadgeArea && (
+        <Flex
+          position="absolute"
+          right="54px"
+          top="50%"
+          transform="translateY(-50%)"
+          zIndex={2}
+          alignItems="center"
+          gridGap="3px"
+          onClick={(e) => e.stopPropagation()}
+        >
+          {hasBadge && (
+            <Badge
+              display="inline-flex"
+              alignItems="center"
+              gridGap="3px"
+              fontSize="10px"
+              fontWeight="600"
+              lineHeight="1.2"
+              textTransform="none"
+              borderRadius="full"
+              px="8px"
+              py="3px"
+              bg={badgeBg}
+              color={badgeColor}
+              userSelect="none"
+            >
+              {badgeLabel}
+              {hasInfo && (
+                <Tooltip label={infoTooltip} placement="top" hasArrow maxW="280px">
+                  <Box
+                    as="button"
+                    type="button"
+                    aria-label={infoAriaLabel}
+                    display="flex"
+                    alignItems="center"
+                    justifyContent="center"
+                    _hover={{
+                      svg: {
+                        fill: hexColor.blueDefault,
+                      },
+                    }}
+                  >
+                    <Icon
+                      icon="info"
+                      width="10px"
+                      height="10px"
+                      color="#A0AEC0"
+                    />
+                  </Box>
+                </Tooltip>
+              )}
+            </Badge>
+          )}
+          {!hasBadge && hasInfo && (
+            <Tooltip label={infoTooltip} placement="top" hasArrow maxW="280px">
+              <Box
+                as="button"
+                type="button"
+                aria-label={infoAriaLabel}
+                display="flex"
+                alignItems="center"
+                justifyContent="center"
+                _hover={{
+                  svg: {
+                    fill: hexColor.blueDefault,
+                  },
+                }}
+              >
+                <Icon
+                  icon="info"
+                  width="10px"
+                  height="10px"
+                  color="#A0AEC0"
+                />
+              </Box>
+            </Tooltip>
+          )}
+        </Flex>
+      )}
       <InputRightElement
         width="50px"
         height="40px"
@@ -438,6 +538,17 @@ LlmModelCopyRow.propTypes = {
   copyAriaLabel: PropTypes.string.isRequired,
   inputBackgroundColor: PropTypes.string.isRequired,
   inputBorderColor: PropTypes.string.isRequired,
+  icon: PropTypes.string,
+  badgeLabel: PropTypes.string,
+  infoTooltip: PropTypes.string,
+  infoAriaLabel: PropTypes.string,
+};
+
+LlmModelCopyRow.defaultProps = {
+  icon: 'brain',
+  badgeLabel: '',
+  infoTooltip: '',
+  infoAriaLabel: 'Info',
 };
 
 function LLMKeyDetailsInfo({
@@ -445,20 +556,26 @@ function LLMKeyDetailsInfo({
   host,
   modelsTitle,
   models,
+  embeddingModels,
   borderColor,
   onCopyHost,
 }) {
   const { t } = useTranslation('profile');
-  const { borderColor2, backgroundColor3 } = useStyle();
+  const { borderColor2, backgroundColor3, hexColor } = useStyle();
 
-  if (!host && (!Array.isArray(models) || models.length === 0)) return null;
+  const hasModels = Array.isArray(models) && models.length > 0;
+  const hasEmbeddingModels = Array.isArray(embeddingModels) && embeddingModels.length > 0;
+
+  if (!host && !hasModels && !hasEmbeddingModels) return null;
 
   const hostValue = typeof host === 'string' ? host.trim() : '';
+  const embeddingInfo = t('llm.key-details.embedding-models-description');
+  const modelsVendorNote = t('llm.key-details.models-vendor-note');
 
   return (
     <Box>
       {hostValue ? (
-        <Box borderWidth="1px" backgroundColor="gray.100" borderColor={borderColor} borderRadius="8px" p="12px" mb={Array.isArray(models) && models.length > 0 ? '14px' : 0}>
+        <Box borderWidth="1px" backgroundColor="gray.100" borderColor={borderColor} borderRadius="8px" p="12px" mb={hasModels || hasEmbeddingModels ? '14px' : 0}>
           <Text size="sm" fontWeight="600" mb="6px">
             {hostLabel}
           </Text>
@@ -474,7 +591,7 @@ function LLMKeyDetailsInfo({
           />
         </Box>
       ) : null}
-      {Array.isArray(models) && models.length > 0 && (
+      {(hasModels || hasEmbeddingModels) && (
         <Box
           borderWidth="1px"
           borderColor={borderColor}
@@ -486,9 +603,35 @@ function LLMKeyDetailsInfo({
           </Text>
           <Text size="sm" color="gray.600" mb="10px">
             {t('llm.key-details.models-description')}
+            {' '}
+            <Tooltip label={modelsVendorNote} placement="top" hasArrow maxW="280px">
+              <Box
+                as="button"
+                type="button"
+                aria-label={t('llm.key-details.models-vendor-info-aria')}
+                display="inline-flex"
+                alignItems="center"
+                justifyContent="center"
+                verticalAlign="middle"
+                transform="translateY(-1px)"
+                ml="2px"
+                _hover={{
+                  svg: {
+                    fill: hexColor.blueDefault,
+                  },
+                }}
+              >
+                <Icon
+                  icon="info"
+                  width="12px"
+                  height="12px"
+                  color={hexColor.grayLight}
+                />
+              </Box>
+            </Tooltip>
           </Text>
           <VStack align="stretch" spacing={3} width="100%">
-            {models.map((model) => (
+            {hasModels && models.map((model) => (
               <LlmModelCopyRow
                 key={`llm-model-${model}`}
                 value={model}
@@ -496,6 +639,21 @@ function LLMKeyDetailsInfo({
                 copyAriaLabel={t('llm.key-details.copy-aria')}
                 inputBackgroundColor={backgroundColor3}
                 inputBorderColor={borderColor2}
+                icon="brain"
+              />
+            ))}
+            {hasEmbeddingModels && embeddingModels.map((model) => (
+              <LlmModelCopyRow
+                key={`llm-embedding-model-${model}`}
+                value={model}
+                onCopy={() => onCopyHost(model)}
+                copyAriaLabel={t('llm.key-details.copy-aria')}
+                inputBackgroundColor={backgroundColor3}
+                inputBorderColor={borderColor2}
+                icon="data-science"
+                badgeLabel={t('llm.key-details.embedding-label')}
+                infoTooltip={embeddingInfo}
+                infoAriaLabel={t('llm.key-details.embedding-info-aria')}
               />
             ))}
           </VStack>
@@ -510,6 +668,7 @@ LLMKeyDetailsInfo.propTypes = {
   host: PropTypes.string,
   modelsTitle: PropTypes.string.isRequired,
   models: PropTypes.arrayOf(PropTypes.string),
+  embeddingModels: PropTypes.arrayOf(PropTypes.string),
   borderColor: PropTypes.string.isRequired,
   onCopyHost: PropTypes.func.isRequired,
 };
@@ -517,6 +676,7 @@ LLMKeyDetailsInfo.propTypes = {
 LLMKeyDetailsInfo.defaultProps = {
   host: '',
   models: [],
+  embeddingModels: [],
 };
 
 function LLM() {
@@ -691,6 +851,7 @@ function LLM() {
   const [generatedTokenId, setGeneratedTokenId] = useState('');
   const [generatedHost, setGeneratedHost] = useState('');
   const [generatedModels, setGeneratedModels] = useState([]);
+  const [generatedEmbeddingModels, setGeneratedEmbeddingModels] = useState([]);
   const [keyDetails, setKeyDetails] = useState(null);
   const [keyToDelete, setKeyToDelete] = useState(null);
   const [isDeletingKey, setIsDeletingKey] = useState(false);
@@ -838,6 +999,7 @@ function LLM() {
     setGeneratedTokenId('');
     setGeneratedHost('');
     setGeneratedModels([]);
+    setGeneratedEmbeddingModels([]);
   };
 
   const closeGenerateModal = () => {
@@ -849,6 +1011,7 @@ function LLM() {
     setGeneratedTokenId('');
     setGeneratedHost('');
     setGeneratedModels([]);
+    setGeneratedEmbeddingModels([]);
   };
 
   useEffect(() => {
@@ -923,12 +1086,12 @@ function LLM() {
         }
         setGeneratedTokenId(String(tokenId));
         setGeneratedHost(String(res?.data?.host || ''));
-        setGeneratedModels(
-          applyVendorPrefixToModels(
-            Array.isArray(res?.data?.models) ? res.data.models : [],
-            res?.data?.vendor_name,
-          ),
+        const { chatModels, embeddingModels } = splitModelsByMode(
+          res?.data?.models_detail,
+          res?.data?.models,
         );
+        setGeneratedModels(chatModels);
+        setGeneratedEmbeddingModels(embeddingModels);
         await fetchKeys();
       } else {
         createToast({
@@ -1232,14 +1395,16 @@ function LLM() {
                         planTitle={planTitle}
                         viewDetailsLabel={t('llm.view-details')}
                         onViewDetails={() => {
+                          const { chatModels, embeddingModels } = splitModelsByMode(
+                            item?.models_detail,
+                            item?.models,
+                          );
                           setKeyDetails({
                             keyAlias,
                             usageText,
                             host: typeof item?.host === 'string' ? item.host : '',
-                            models: applyVendorPrefixToModels(
-                              Array.isArray(item?.models) ? item.models : [],
-                              item?.vendor_name,
-                            ),
+                            models: chatModels,
+                            embeddingModels,
                           });
                         }}
                         deleteAriaLabel={t('llm.key-delete-aria')}
@@ -1375,6 +1540,7 @@ function LLM() {
                   host={generatedHost}
                   modelsTitle={t('llm.models-title')}
                   models={generatedModels}
+                  embeddingModels={generatedEmbeddingModels}
                   borderColor={borderColor2}
                   onCopyHost={handleCopyHost}
                 />
@@ -1470,6 +1636,7 @@ function LLM() {
           host={keyDetails?.host}
           modelsTitle={t('llm.models-title')}
           models={Array.isArray(keyDetails?.models) ? keyDetails.models : []}
+          embeddingModels={Array.isArray(keyDetails?.embeddingModels) ? keyDetails.embeddingModels : []}
           borderColor={borderColor2}
           onCopyHost={handleCopyHost}
         />
