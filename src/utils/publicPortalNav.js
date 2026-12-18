@@ -79,3 +79,28 @@ export const buildWhiteLabelPublicPortalNavItem = (bootcampsItem, isFeatureEnabl
     }],
   };
 };
+
+export const buildWhiteLabelDynamicCoursesNavItem = (bootcampsItem, isFeatureEnabled) => {
+  if (!bootcampsItem?.mainMenu) return null;
+
+  const selfPacedSection = bootcampsItem.mainMenu.find((menuItem) => menuItem.id === 'self-paced-options');
+
+  if (!selfPacedSection) return null;
+
+  const filteredPublicPortalItems = isFeatureEnabled('public_portal.enabled')
+    ? filterPublicPortalSubMenu(selfPacedSection.subMenu, isFeatureEnabled)
+    : [];
+
+  return {
+    id: 'bootcamps',
+    label: bootcampsItem.label,
+    bgColor: bootcampsItem.bgColor,
+    titleColor: bootcampsItem.titleColor,
+    description: bootcampsItem.description,
+    position: bootcampsItem.position ?? 1,
+    mainMenu: [{
+      ...selfPacedSection,
+      subMenu: filteredPublicPortalItems,
+    }],
+  };
+};

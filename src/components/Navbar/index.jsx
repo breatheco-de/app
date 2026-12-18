@@ -32,7 +32,10 @@ import useStyle from '../../hooks/useStyle';
 import useSubscriptions from '../../hooks/useSubscriptions';
 import useWhiteLabel from '../../hooks/useWhiteLabel';
 import LiveWorkshopBadge from '../LiveWorkshopBadge';
-import { buildWhiteLabelPublicPortalNavItem } from '../../utils/publicPortalNav';
+import {
+  buildWhiteLabelDynamicCoursesNavItem,
+  buildWhiteLabelPublicPortalNavItem,
+} from '../../utils/publicPortalNav';
 
 function Navbar({ translations, pageProps }) {
   const { location, isLoadingLocation } = useSession();
@@ -42,7 +45,12 @@ function Navbar({ translations, pageProps }) {
   const { state } = useCohortHandler();
   const { cohortSession } = state;
   const { allSubscriptions } = useSubscriptions();
-  const { showMarketingNavigation, isWhiteLabelFeatureEnabled, isWhiteLabel } = useWhiteLabel();
+  const {
+    showMarketingNavigation,
+    showDynamicCourses,
+    isWhiteLabelFeatureEnabled,
+    isWhiteLabel,
+  } = useWhiteLabel();
   const canShowEvents = isWhiteLabelFeatureEnabled('allow_events');
   const canShowPublicPortal = isWhiteLabelFeatureEnabled('public_portal.enabled');
   const [isPopoverOpen, setIsPopoverOpen] = useState(false);
@@ -186,12 +194,18 @@ function Navbar({ translations, pageProps }) {
     if (isWhiteLabel) {
       const eventsItem = preDefinedItems.find((item) => item.id === 'live');
       const bootcampsItem = preDefinedItems.find((item) => item.id === 'bootcamps');
-      const publicPortalItem = canShowPublicPortal
-        ? buildWhiteLabelPublicPortalNavItem(
+      let learnNavItem = null;
+      if (showDynamicCourses) {
+        learnNavItem = buildWhiteLabelDynamicCoursesNavItem(
           bootcampsItem,
           isWhiteLabelFeatureEnabled,
-        )
-        : null;
+        );
+      } else if (canShowPublicPortal) {
+        learnNavItem = buildWhiteLabelPublicPortalNavItem(
+          bootcampsItem,
+          isWhiteLabelFeatureEnabled,
+        );
+      }
       const filteredItems = whiteLabelitems.filter((item) => {
         if (item.type === 'marketing') {
           return showMarketingNavigation;
@@ -201,16 +215,16 @@ function Navbar({ translations, pageProps }) {
       const itemsWithEvents = canShowEvents && eventsItem
         ? [...filteredItems, eventsItem]
         : filteredItems;
-      const itemsWithPublicPortal = publicPortalItem
-        ? [...itemsWithEvents, publicPortalItem]
+      const itemsWithLearn = learnNavItem
+        ? [...itemsWithEvents, learnNavItem]
         : itemsWithEvents;
-      setNavbarItems(itemsWithPublicPortal);
+      setNavbarItems(itemsWithLearn);
     } else if (!isLoading && user?.id) {
       setNavbarItems(preDefinedItems.filter((item) => (item.disabled !== true && item.hide_on_auth !== true)));
     } else {
       setNavbarItems(preDefinedItems.filter((item) => item.disabled !== true));
     }
-  }, [user, cohorts, isLoading, cohortSession, mktCourses, router.locale, location, showMarketingNavigation, canShowEvents, canShowPublicPortal, isWhiteLabel]);
+  }, [user, cohorts, isLoading, cohortSession, mktCourses, router.locale, location, showMarketingNavigation, showDynamicCourses, canShowEvents, canShowPublicPortal, isWhiteLabel]);
 
   const closeSettings = () => {
     setIsPopoverOpen(false);
