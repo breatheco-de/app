@@ -14,7 +14,7 @@ const initialState = {
 const WhiteLabelContext = createContext(initialState);
 
 const CACHE_KEY = 'white-label-features-cache';
-const CACHE_VERSION = '1.3';
+const CACHE_VERSION = '1.4';
 
 const featureFlagMapping = {
   allow_referral_program: 'marketing.referral_program.enabled',
@@ -212,6 +212,7 @@ function WhiteLabelProvider({ children }) {
     ...state,
     isWhiteLabelFeatureEnabled,
     showMarketingNavigation: state.features?.navigation?.show_marketing_navigation !== false,
+    showDynamicCourses: state.features?.navigation?.show_dynamic_courses === true,
     customLinks: state.features?.navigation?.custom_links || [],
     whiteLabelParams: state.whiteLabelParams,
   }), [state]);
