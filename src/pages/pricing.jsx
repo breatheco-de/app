@@ -24,6 +24,7 @@ import useSignup from '../hooks/useSignup';
 import usePlanMktInfo from '../hooks/usePlanMktInfo';
 import useCustomToast from '../hooks/useCustomToast';
 import bc from '../services/breathecode';
+import { filterOffersByCourseCohort } from '../lib/planOffers';
 
 const switchTypes = {
   monthly: 'monthly',
@@ -40,6 +41,64 @@ const getYearlyPlans = (originalPlans, suggestedPlans, allFeaturedPlans) => {
     return [...freeOrTrialPlan, ...yearlyPlan];
   }
   return allFeaturedPlans.filter((p) => p?.period === 'YEAR');
+};
+
+const isFinancingPeriod = (plan) => plan?.period === 'ONE_TIME' || plan?.period === 'FINANCING';
+
+const isFreePlanCard = (plan) => (
+  plan?.isFreeTier
+  || Number(plan?.price) === 0
+  || plan?.type === 'FREE'
+  || plan?.type === 'TRIAL'
+  || plan?.period === 'FREE'
+  || plan?.period === 'TRIAL'
+);
+
+const asOriginalPlan = (planData) => ({
+  ...planData,
+  planType: 'original',
+  plans: (planData?.plans || []).map((plan) => ({
+    ...plan,
+    planType: 'original',
+  })),
+});
+
+const attachPlanCardData = (cards, processedPlan) => {
+  const planFeatures = processedPlan?.features || processedPlan?.originData?.features;
+  const planTitle = processedPlan?.title || processedPlan?.originData?.title || '';
+  const hasPlanFeatures = Array.isArray(planFeatures) && planFeatures.length > 0;
+
+  return cards.map((card) => ({
+    ...card,
+    ...(planTitle ? { plan_title: planTitle } : {}),
+    ...(hasPlanFeatures ? { features: planFeatures } : {}),
+  }));
+};
+
+const formatPlanCards = (processedPlan) => {
+  const plans = Array.isArray(processedPlan?.plans) ? processedPlan.plans : [];
+  const freeTierList = plans.filter((plan) => plan?.isFreeTier);
+  const subscriptionList = plans.filter((plan) => !plan?.isFreeTier && !isFinancingPeriod(plan));
+  const financingOptions = plans
+    .filter((plan) => isFinancingPeriod(plan))
+    .sort((a, b) => {
+      const monthsDiff = (a?.how_many_months || 0) - (b?.how_many_months || 0);
+      if (monthsDiff !== 0) return monthsDiff;
+      return (Number(a?.price) || 0) - (Number(b?.price) || 0);
+    });
+
+  const formattedCards = financingOptions.length === 0
+    ? [...freeTierList, ...subscriptionList]
+    : [
+      ...freeTierList,
+      ...subscriptionList,
+      {
+        ...financingOptions[0],
+        optionList: financingOptions,
+      },
+    ];
+
+  return attachPlanCardData(formattedCards, processedPlan);
 };
 
 function PricingView() {
@@ -62,8 +121,9 @@ function PricingView() {
   const { getSelfAppliedCoupon, handleSuggestedPlan, generatePlan } = useSignup();
   const { getPlanFeatures } = usePlanMktInfo();
   const { createToast } = useCustomToast({ toastId: 'pricing-plan-error' });
-  const { isAuthenticated, cohorts } = useAuth();
-  const { location } = useSession();
+  const { isAuthenticated, cohorts, isLoading: isAuthLoading } = useAuth();
+  const { location, isLoadingLocation } = useSession();
+  const countryCode = getQueryString('country_code') || location?.countryShort;
   const { hexColor, backgroundColor, fontColor, featuredColor } = useStyle();
   const router = useRouter();
 
@@ -76,13 +136,13 @@ function PricingView() {
   const features = t('course:features', {}, { returnObjects: true }) || {};
   const reviewsData = t('course:reviews', {}, { returnObjects: true });
   const generalreviews = reviewsData?.default;
-  const bootcampInfo = t('common:bootcamp', {}, { returnObjects: true });
+  // const bootcampInfo = t('common:bootcamp', {}, { returnObjects: true });
   const bootcampCourses = t('bootcamp-courses', {}, { returnObjects: true });
   const planFormated = useMemo(() => (queryPlan && encodeURIComponent(queryPlan)) || '', [queryPlan]);
   const allDefaultPlansList = useMemo(() => [...defaultMonthlyPlans || [], ...defaultYearlyPlans || []], [defaultMonthlyPlans, defaultYearlyPlans]);
   const courseFormated = useMemo(() => (queryCourse && encodeURIComponent(queryCourse)) || '', [queryCourse]);
   const selectedPlanListExists = selectedPlanData?.planList?.length > 0;
-  const planSlug = selectedCourseData?.plan_slug || planFormated;
+  const planSlug = planFormated || selectedCourseData?.plan_slug;
 
   const handleViewModeChange = (mode) => {
     setViewMode(mode);
@@ -134,26 +194,6 @@ function PricingView() {
     setPreviousViewMode(viewMode);
   }, [viewMode, previousViewMode, premiumPlan]);
 
-  const formatPlans = (allPlansList, hideYearlyOption = false) => {
-    const freeTierList = allPlansList?.filter((p) => p?.isFreeTier);
-    const financingList = allPlansList?.filter((p) => p?.period === 'FINANCING');
-    const payablePlanList = freeTierList?.length > 0
-      ? allPlansList?.filter((p) => p?.price > 0 && (hideYearlyOption && p?.period !== 'YEAR'))
-      : allPlansList?.filter((p) => p?.period === 'FINANCING')?.sort((a, b) => (a?.how_many_months || 0) - (b?.how_many_months || 0));
-
-    const initialFinancingOption = payablePlanList[0] || {};
-    const financingData = {
-      ...initialFinancingOption,
-      optionList: payablePlanList,
-    };
-    if (freeTierList?.length > 0) {
-      return freeTierList.concat(financingData);
-    }
-    if (financingList?.length > 0 && freeTierList?.length === 0) {
-      return allPlansList?.filter((p) => p?.period !== 'FINANCING').concat(financingData);
-    }
-    return allPlansList;
-  };
   const handleFetchPlan = async () => {
     const data = await handleSuggestedPlan(planSlug);
 
@@ -173,24 +213,80 @@ function PricingView() {
       return null;
     }
 
-    const originalPlan = data?.plans?.original_plan || {};
-    const suggestedPlan = data?.plans?.suggested_plan || {};
-    const allPlanList = [...originalPlan?.plans || [], ...suggestedPlan?.plans || []];
-    const existsFreeTier = allPlanList?.some((p) => p?.price === 0);
+    let originalPlan = data?.plans?.original_plan || {};
+    let suggestedPlans = data?.plans?.suggested_plans || [];
+    const showCoursePlanAsOriginal = Boolean(courseFormated && planFormated);
 
-    await getSelfAppliedCoupon(suggestedPlan.slug || originalPlan.slug);
+    if (courseFormated) {
+      try {
+        const { data: courseData } = await bc.marketing({
+          lang,
+          country_code: countryCode,
+        }).getCourse(queryCourse);
+        const matchingOffers = filterOffersByCourseCohort(data?.offers || [], courseData?.cohort?.slug);
+        const matchingSlugs = new Set(matchingOffers.map((offer) => offer?.suggested_plan?.slug).filter(Boolean));
+        suggestedPlans = suggestedPlans.filter((plan) => matchingSlugs.has(plan?.slug || plan?.originData?.slug));
 
-    const formatedPlanList = allPlanList?.length > 0 ? await getPlanFeatures(formatPlans(allPlanList, true)) : [];
+        if (showCoursePlanAsOriginal && courseData?.plan_slug) {
+          const coursePlanData = await generatePlan(courseData.plan_slug);
+          if (coursePlanData?.plans?.length > 0) {
+            originalPlan = asOriginalPlan(coursePlanData);
+            suggestedPlans = suggestedPlans.filter((plan) => (
+              (plan?.slug || plan?.originData?.slug) !== courseData.plan_slug
+            ));
+          }
+        }
+      } catch (error) {
+        console.error('Error filtering bootcamp plan offers:', error);
+      }
+    }
 
-    const originalPlanWithFeaturedInfo = originalPlan?.plans?.length > 0 ? await getPlanFeatures(formatPlans(originalPlan?.plans)) : [];
-    const suggestedPlanWithFeaturedInfo = suggestedPlan?.plans?.length > 0 ? await getPlanFeatures(formatPlans(suggestedPlan?.plans)) : [];
+    const suggestedPlanItems = suggestedPlans.flatMap((plan) => plan?.plans || []);
+    const allPlanList = [...originalPlan?.plans || [], ...suggestedPlanItems];
 
-    const filteredPlanList = existsFreeTier
-      ? formatedPlanList
-      : [
-        ...originalPlanWithFeaturedInfo || [],
-        ...suggestedPlanWithFeaturedInfo || [],
-      ];
+    const uniquePlanSlugs = [...new Set(allPlanList.map((plan) => plan?.plan_slug).filter(Boolean))];
+    const couponsByPlan = {};
+    await Promise.all(uniquePlanSlugs.map(async (slug) => {
+      try {
+        const { data: couponData } = await bc.payment({ plan: slug, country_code: countryCode }).verifyCoupon();
+        if (couponData?.[0]) {
+          couponsByPlan[slug] = {
+            ...couponData[0],
+            plan: slug,
+          };
+        }
+      } catch (error) {
+        console.error('Error verifying coupon for plan:', slug, error);
+      }
+    }));
+
+    const attachCoupons = (plans = []) => plans.map((plan) => ({
+      ...plan,
+      appliedCoupon: couponsByPlan[plan?.plan_slug] || null,
+      optionList: Array.isArray(plan?.optionList)
+        ? plan.optionList.map((option) => ({
+          ...option,
+          appliedCoupon: couponsByPlan[option?.plan_slug] || couponsByPlan[plan?.plan_slug] || null,
+        }))
+        : plan?.optionList,
+    }));
+
+    const originalPlanWithFeaturedInfo = originalPlan?.plans?.length > 0
+      ? attachCoupons(await getPlanFeatures(formatPlanCards(originalPlan)))
+      : [];
+    const suggestedPlanCards = await Promise.all(suggestedPlans.map(async (plan) => (
+      plan?.plans?.length > 0
+        ? attachCoupons(await getPlanFeatures(formatPlanCards(plan)))
+        : []
+    )));
+    const suggestedPlanWithFeaturedInfo = suggestedPlanCards.flat().filter((plan) => (
+      !showCoursePlanAsOriginal || !isFreePlanCard(plan)
+    ));
+
+    const filteredPlanList = [
+      ...originalPlanWithFeaturedInfo || [],
+      ...suggestedPlanWithFeaturedInfo || [],
+    ];
 
     const monthlyAndOtherOptionPlans = filteredPlanList?.filter((p) => p?.period !== 'YEAR') || [];
     const yearlyPlans = filteredPlanList?.length > 0
@@ -199,7 +295,10 @@ function PricingView() {
 
     setAllFeaturedPlansSelected(filteredPlanList);
     setPaymentTypePlans({
-      hasSubscriptionMethod: Boolean(originalPlan?.hasSubscriptionMethod || suggestedPlan?.hasSubscriptionMethod),
+      hasSubscriptionMethod: Boolean(
+        originalPlan?.hasSubscriptionMethod
+        || suggestedPlans.some((plan) => plan?.hasSubscriptionMethod),
+      ),
       monthly: monthlyAndOtherOptionPlans,
       yearly: yearlyPlans,
     });
@@ -207,10 +306,15 @@ function PricingView() {
   };
 
   const { isLoading, status, data: planData, isFetching: isQueryFetching } = useQuery({
-    queryKey: ['suggestedPlan', { planSlug }],
+    queryKey: ['suggestedPlan', {
+      planSlug,
+      countryCode,
+      isAuthenticated,
+      course: courseFormated,
+    }],
     queryFn: handleFetchPlan,
-    enabled: !!planSlug,
-    staleTime: Infinity,
+    enabled: !!planSlug && !isLoadingLocation && !isAuthLoading,
+    staleTime: 0,
   });
 
   useEffect(() => {
@@ -252,13 +356,27 @@ function PricingView() {
       const coursesRelatedToPremium = publicCourses?.filter((course) => course?.plan_slug === premiumPlanSlug);
       setPremiumPlanCourses(coursesRelatedToPremium);
 
-      const selectedCourseByQueryString = publicCourses.find((course) => course?.slug === courseFormated);
+      let selectedCourseByQueryString = publicCourses.find((course) => course?.slug === courseFormated);
 
-      if (selectedCourseByQueryString || planFormated) {
-        setSelectedCourseData((prev) => ({ ...prev, ...selectedCourseByQueryString }));
+      if (!selectedCourseByQueryString && queryCourse) {
+        try {
+          const { data: courseData } = await bc.marketing({
+            lang,
+            country_code: countryCode,
+          }).getCourse(queryCourse);
+          if (courseData?.slug) {
+            selectedCourseByQueryString = courseData;
+          }
+        } catch (error) {
+          console.error('Error fetching course for pricing:', error);
+        }
       }
 
-      if (planFormated && !selectedCourseByQueryString) {
+      if (selectedCourseByQueryString || planFormated) {
+        setSelectedCourseData((prev) => ({ ...prev, ...(selectedCourseByQueryString || {}) }));
+      }
+
+      if (courseFormated && !selectedCourseByQueryString && !planFormated) {
         router.push({
           pathname: '/pricing',
           query: {},
@@ -352,12 +470,12 @@ function PricingView() {
     const switcherInfo = [
       {
         type: 'monthly',
-        name: t('signup:info.monthly'),
+        name: t('signup:payment_unit.month'),
         exists: paymentOptions.monthly.length > 0,
       },
       {
         type: 'yearly',
-        name: t('signup:info.yearly'),
+        name: t('signup:payment_unit.year'),
         exists: paymentOptions.yearly.length > 0,
       },
     ];
@@ -365,6 +483,25 @@ function PricingView() {
   }, [paymentOptions, t]);
 
   const existsSubscriptionMehtod = paymentTypePlans.hasSubscriptionMethod;
+  const activePricingPlans = activeType === switchTypes.yearly
+    ? paymentOptions.yearly
+    : paymentOptions.monthly;
+  const pricingCardsInRow = Math.min(
+    3,
+    Math.max((activePricingPlans?.length || 0), 1),
+  );
+  const showPlanTitle = useMemo(() => {
+    const suggestedCount = new Set(
+      (activePricingPlans || [])
+        .filter((plan) => plan?.planType === 'suggested')
+        .map((plan) => plan?.plan_slug)
+        .filter(Boolean),
+    ).size;
+    const originalIsPaid = (activePricingPlans || []).some(
+      (plan) => plan?.planType === 'original' && plan?.price > 0,
+    );
+    return suggestedCount > 1 || originalIsPaid;
+  }, [activePricingPlans]);
 
   const shouldShowLoader = useMemo(() => {
     if (planSlug) {
@@ -566,40 +703,40 @@ function PricingView() {
           </Flex>
         )}
         {isAbleToShowPrices && (
-          <Flex flexWrap={{ base: 'wrap', lg: 'nowrap' }} justifyContent="center" gridGap="24px" margin="0 auto">
-            {paymentOptions?.monthly?.length > 0 && paymentOptions.monthly.map((plan) => (
+          <Box
+            display="grid"
+            gridTemplateColumns={{
+              base: 'minmax(0, 1fr)',
+              md: `repeat(${Math.min(2, pricingCardsInRow)}, minmax(0, 1fr))`,
+              lg: `repeat(${pricingCardsInRow}, minmax(0, 1fr))`,
+            }}
+            justifyItems="center"
+            gap="24px"
+            margin="0 auto"
+            width="100%"
+          >
+            {activePricingPlans?.length > 0 && activePricingPlans.map((plan) => (
               <PricingCard
-                key={plan?.plan_id}
+                key={`${plan?.plan_slug || ''}-${plan?.financing_option_id || plan?.plan_id}`}
                 moneyBack
                 courseData={selectedCourseData}
                 item={plan}
                 isFetching={isFetching.selectedPlan}
                 relatedSubscription={relatedSubscription}
-                width={{ base: '300px', md: '100%' }}
-                display={activeType === switchTypes.monthly ? 'flex' : 'none'}
+                showPlanTitle={showPlanTitle}
+                width="100%"
+                maxWidth="410px"
               />
             ))}
-            {paymentOptions?.yearly?.length > 0 && paymentOptions.yearly.map((plan) => (
-              <PricingCard
-                key={plan?.plan_id}
-                moneyBack
-                courseData={selectedCourseData}
-                isFetching={isFetching.selectedPlan}
-                item={plan}
-                relatedSubscription={relatedSubscription}
-                width={{ base: '300px', md: '100%' }}
-                display={activeType === switchTypes.yearly ? 'flex' : 'none'}
-              />
-            ))}
-            {bootcampInfo?.type && (
+            {/* {bootcampInfo?.type && (
               <PricingCard
                 item={bootcampInfo}
                 moneyBack={false}
-                width={{ base: '300px', md: '100%' }}
-                display="flex"
+                width="100%"
+                maxWidth="410px"
               />
-            )}
-          </Flex>
+            )} */}
+          </Box>
         )}
         <MktTrustCards
           title={t('why-trust-us.title')}

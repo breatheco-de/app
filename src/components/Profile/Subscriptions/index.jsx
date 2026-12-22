@@ -126,10 +126,13 @@ function Subscriptions({ cohorts }) {
   const membershipsFilter = membershipsArray?.length > 0 ? membershipsArray
     .filter((membership) => {
       const isFreeTrial = membership?.status?.toLowerCase() === 'free_trial';
-      const membershipAlreadyInList = membershipsArray.find((mem) => mem?.plans?.[0]?.slug === membership?.planOffer?.slug);
-      const suggestedPlan = (!membership?.planOffer?.slug && membership?.planOffer?.status) || membershipAlreadyInList;
+      const suggestedSlugs = membership?.planOffer?.slugs
+        || (membership?.planOffer?.slug ? [membership.planOffer.slug] : []);
+      const hasAnySuggestedPlan = suggestedSlugs.some((slug) => (
+        membershipsArray.find((mem) => mem?.plans?.[0]?.slug === slug)
+      ));
 
-      if (isFreeTrial && suggestedPlan) return false;
+      if (isFreeTrial && hasAnySuggestedPlan) return false;
       return true;
     }).reduce((acc, membership) => {
       const planSlug = membership?.plans?.[0]?.slug;

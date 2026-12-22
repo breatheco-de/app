@@ -9,6 +9,7 @@ import useCustomToast from '../../../hooks/useCustomToast';
 import { reportDatalayer } from '../../../utils/requests';
 import { getBrowserInfo } from '../../../utils';
 import bc from '../../../services/breathecode';
+import { getPlanOfferDestination } from '../../../lib/planOffers';
 
 function SubsriptionButton({
   subscription, setSubscriptionProps, onOpenCancelSubscription, children, allSubscriptions, ...restStyles
@@ -20,7 +21,15 @@ function SubsriptionButton({
   const router = useRouter();
   const planSlug = subscription?.plans?.[0]?.slug;
   const isPlanFinancingExpired = subscription?.type === 'plan_financing' && subscription?.valid_until < new Date().toISOString();
-  const planOfferedAcquired = allSubscriptions?.some((sub) => sub.plans.some((plan) => plan.slug === subscription?.planOffer?.slug));
+  const { getPlanOffer, reactivateSubscription, allSubscriptions: hookSubscriptions } = useSubscriptions();
+  const memberships = allSubscriptions?.length > 0 ? allSubscriptions : hookSubscriptions;
+  const suggestedOfferSlugs = subscription?.planOffer?.slugs
+    || (subscription?.planOffer?.slug ? [subscription.planOffer.slug] : []);
+  const hasAnySuggestedPlan = suggestedOfferSlugs.some((slug) => (
+    memberships?.some((sub) => sub.plans?.some((plan) => plan.slug === slug))
+  ));
+  const planOfferedAcquired = hasAnySuggestedPlan;
+  const hasPlanOffer = suggestedOfferSlugs.length > 0;
 
   const isFreeTrial = status === 'FREE_TRIAL';
   const isActive = status === 'ACTIVE';
@@ -29,8 +38,6 @@ function SubsriptionButton({
   const isCancelled = status === 'CANCELLED';
   const isExpired = status === 'EXPIRED';
   const isPaymentIssue = status === 'PAYMENT_ISSUE';
-
-  const { getPlanOffer, reactivateSubscription } = useSubscriptions();
   const handleRenewSubscription = async () => {
     try {
       setIsLoading(true);
@@ -62,8 +69,16 @@ function SubsriptionButton({
   const handlePlanOffer = async () => {
     try {
       setIsLoading(true);
-      const planOffer = await getPlanOffer(planSlug);
-      router.push(`/checkout?plan=${planOffer.suggested_plan.slug}`);
+      const offers = await getPlanOffer(planSlug);
+      const suggestedSlugs = (offers || []).map((offer) => offer?.suggested_plan?.slug).filter(Boolean);
+      const remainingSlugs = suggestedSlugs.filter((slug) => (
+        !memberships?.some((sub) => sub.plans?.some((plan) => plan.slug === slug))
+      ));
+      const destination = getPlanOfferDestination({
+        originalPlanSlug: planSlug,
+        suggestedSlugs: remainingSlugs.length > 0 ? remainingSlugs : suggestedSlugs,
+      });
+      if (destination) router.push(destination);
     } catch (error) {
       createToast({
         position: 'top',
@@ -121,7 +136,7 @@ function SubsriptionButton({
       };
     }
 
-    if (isFreeTrial || (subscription?.type !== 'plan_financing' && (isActive || isFullyPaid) && subscription?.planOffer?.slug)) {
+    if (isFreeTrial || (subscription?.type !== 'plan_financing' && (isActive || isFullyPaid) && hasPlanOffer)) {
       return {
         text: t('subscription.upgrade'),
         style: {
@@ -153,7 +168,7 @@ function SubsriptionButton({
       };
     }
 
-    if ((isPaymentIssue || isError || isExpired) && !subscription?.planOffer?.slug) {
+    if ((isPaymentIssue || isError || isExpired) && !hasPlanOffer) {
       return {
         text: t('subscription.contact-support'),
         isComponent: true,
@@ -234,8 +249,8 @@ function SubsriptionButton({
           onClick={() => {
             setSubscriptionProps(subscription);
             if (isPlanFinancingExpired) handlePlanOffer();
-            if ((['FREE_TRIAL', 'PAYMENT_ISSUE'].includes(status)) || (['ACTIVE', 'FULLY_PAID'].includes(status) && subscription?.planOffer?.slug)) handlePlanOffer();
-            if (['ACTIVE', 'FULLY_PAID'].includes(status) && subscription?.type !== 'plan_financing' && !subscription?.planOffer?.slug) onOpenCancelSubscription();
+            if ((['FREE_TRIAL', 'PAYMENT_ISSUE'].includes(status)) || (['ACTIVE', 'FULLY_PAID'].includes(status) && hasPlanOffer)) handlePlanOffer();
+            if (['ACTIVE', 'FULLY_PAID'].includes(status) && subscription?.type !== 'plan_financing' && !hasPlanOffer) onOpenCancelSubscription();
             if (['CANCELLED'].includes(status)) handleReactivatePlan();
           }}
           color="blue.default"

@@ -57,6 +57,8 @@ function ShowPrices({
   handleUpgrade,
   bullets,
   paymentSwitchPlacement,
+  lowestOfferLabel,
+  lowestOfferOriginalLabel,
 }) {
   const [selectedPlanId, setSelectedPlanId] = useState('');
   const { t } = useTranslation('signup');
@@ -73,7 +75,8 @@ function ShowPrices({
   const allTiers = [...tiersTypes.subscriptions, ...tiersTypes.finance];
   const availablePlans = allTiers.filter((plan) => plan.show && !plan.isFreeTier);
   const selectedPlan = availablePlans.find((plan) => plan.plan_id === selectedPlanId) || availablePlans[0];
-  const hasValidPrice = selectedPlan?.price !== undefined;
+  const hasValidPrice = Boolean(lowestOfferLabel) || selectedPlan?.price !== undefined;
+  const showPeriodSwitch = !lowestOfferLabel && availablePlans.length > 1;
 
   const monthlyPlan = availablePlans.find((plan) => plan.period === 'MONTH');
   const yearlyPlan = availablePlans.find((plan) => plan.period === 'YEAR');
@@ -132,7 +135,7 @@ function ShowPrices({
   };
 
   const handlePlanUpgrade = () => {
-    if (!selectedPlan) return;
+    if (!selectedPlan && !lowestOfferLabel) return;
 
     if (handleUpgrade === false) {
       const planType = selectedPlan?.type?.toLowerCase() || '';
@@ -163,7 +166,7 @@ function ShowPrices({
             )}
             {paymentSwitchPlacement === 'outer' && (
               <Box display={{ base: 'none', md: 'flex' }} alignItems="center" bg="transparent" border="none">
-                {availablePlans.length > 1 && availablePlans.map((plan, index) => (
+                {showPeriodSwitch && availablePlans.map((plan, index) => (
                   <PlanButton
                     key={plan.plan_id}
                     plan={plan}
@@ -184,7 +187,7 @@ function ShowPrices({
           )}
           {paymentSwitchPlacement === 'outer' && (
             <Box display={{ base: 'flex', md: 'none' }} alignItems="center" bg="transparent" mt={4} justifyContent="center">
-              {availablePlans.length > 1 && availablePlans.map((plan, index) => (
+              {showPeriodSwitch && availablePlans.map((plan, index) => (
                 <PlanButton
                   key={plan.plan_id}
                   plan={plan}
@@ -298,7 +301,7 @@ function ShowPrices({
                 <Text fontSize="sm">
                   {t('learn-at-your-pace')}
                 </Text>
-                {selectedPlan.period !== 'FINANCING' && selectedPlan.period !== 'ONE_TIME' && (
+                {!lowestOfferLabel && selectedPlan?.period !== 'FINANCING' && selectedPlan?.period !== 'ONE_TIME' && (
                   <Box bg="#0062BD" px={2} py={0.5} borderRadius="full" border="1px solid" borderColor="white">
                     <Text fontSize="xs" textWrap="nowrap" flexGrow={1} textAlign="center">
                       {getPlanLabel(selectedPlan).full}
@@ -307,7 +310,17 @@ function ShowPrices({
                 )}
               </Flex>
               <Flex flexDirection="column" alignItems="center" mb={{ base: 4, md: 0 }}>
-                {selectedPlan.lastPrice && (
+                {(lowestOfferOriginalLabel && lowestOfferOriginalLabel !== lowestOfferLabel) ? (
+                  <Text
+                    as="span"
+                    fontSize="md"
+                    color="white"
+                    opacity={0.8}
+                    textDecoration="line-through"
+                  >
+                    {lowestOfferOriginalLabel}
+                  </Text>
+                ) : selectedPlan.lastPrice && !lowestOfferLabel && (
                   <Text
                     as="span"
                     fontSize="md"
@@ -323,9 +336,9 @@ function ShowPrices({
                   fontWeight="bold"
                   fontFamily="Space Grotesk Variable"
                 >
-                  {selectedPlan.priceText}
+                  {lowestOfferLabel || selectedPlan.priceText}
 
-                  {selectedPlan.period !== 'FINANCING' && selectedPlan.period !== 'ONE_TIME' && (
+                  {!lowestOfferLabel && selectedPlan.period !== 'FINANCING' && selectedPlan.period !== 'ONE_TIME' && (
                     <Text as="span" style={{ fontSize: '12px', fontWeight: 'normal' }}>
                       /
                       {getPlanLabel(selectedPlan).short}
@@ -385,7 +398,7 @@ function ShowPrices({
                 </Text>
                 {paymentSwitchPlacement === 'inner' && (
                   <Box display="flex" alignItems="center" bg="transparent" flexShrink={0} alignSelf="flex-start">
-                    {availablePlans.length > 1 && availablePlans.map((plan, index) => (
+                    {showPeriodSwitch && availablePlans.map((plan, index) => (
                       <PlanButton
                         key={plan.plan_id}
                         plan={plan}
@@ -463,6 +476,8 @@ ShowPrices.propTypes = {
     text: PropTypes.string,
   })),
   paymentSwitchPlacement: PropTypes.oneOf(['outer', 'inner']),
+  lowestOfferLabel: PropTypes.string,
+  lowestOfferOriginalLabel: PropTypes.string,
 };
 
 ShowPrices.defaultProps = {
@@ -475,6 +490,8 @@ ShowPrices.defaultProps = {
   handleUpgrade: false,
   bullets: [],
   paymentSwitchPlacement: 'outer',
+  lowestOfferLabel: '',
+  lowestOfferOriginalLabel: '',
 };
 
 PlanButton.propTypes = {
