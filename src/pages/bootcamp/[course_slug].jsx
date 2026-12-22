@@ -97,7 +97,7 @@ function CoursePage() {
     featurePriceOriginal,
     hasFeaturePriceDiscount,
     featuredPlanToEnroll,
-    enrollQuerys,
+    purchaseHref,
     benefitsBullets,
     students,
     instructors,
@@ -355,7 +355,7 @@ function CoursePage() {
                           whiteSpace="normal"
                           wordWrap="break-word"
                           padding="10px"
-                          onClick={() => { router.push(`/checkout${enrollQuerys}`); }}
+                          onClick={() => { router.push(purchaseHref); }}
                         >
                           <Flex flexDirection="column" alignItems="center">
                             <Text fontSize={!featuredPlanToEnroll?.isFreeTier ? '16px' : '14px'}>

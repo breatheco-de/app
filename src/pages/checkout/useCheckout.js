@@ -207,7 +207,6 @@ const useCheckout = () => {
   const [discountCode, setDiscountCode] = useState('');
   const [discountCoupon, setDiscountCoupon] = useState(null);
   const [couponError, setCouponError] = useState(false);
-  const [, setSuggestedPlans] = useState(undefined);
   const [discountValues, setDiscountValues] = useState(undefined);
   const [userSelectedPlan, setUserSelectedPlan] = useState(undefined);
   const currencySymbol = currenciesSymbols[originalPlan?.currency?.code] || '$';
@@ -588,12 +587,8 @@ const useCheckout = () => {
         setSelectedPlanAddons([]);
       }
 
-      const { data: suggestedPlanInfo } = await bc.payment({ original_plan: processedPlan?.slug }).planOffer();
-
-      const { data: allCouponsApplied } = await bc.payment({ coupons: [couponQuery || coupon], plan: suggestedPlanInfo[0]?.suggested_plan.slug || processedPlan?.slug }).verifyCoupon();
+      const { data: allCouponsApplied } = await bc.payment({ coupons: [couponQuery || coupon], plan: processedPlan?.slug }).verifyCoupon();
       setDiscountValues(allCouponsApplied);
-
-      setSuggestedPlans(suggestedPlanInfo[0]?.suggested_plan);
 
       if (pathname !== '/renew') {
         setSelectedPlan(defaultPlan);

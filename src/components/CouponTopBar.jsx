@@ -13,7 +13,7 @@ function CouponTopBar({ ...rest }) {
   const { setSelfAppliedCoupon } = signupAction();
   const { getPriceWithDiscount, state } = useSignup();
   const { selfAppliedCoupon } = state;
-  const { enrollQuerys, router } = useBootcamp();
+  const { enrollQuerys, purchaseHref, router } = useBootcamp();
 
   // Since we are not showing the price after discount, we can give the price as cero
   const { discount } = getPriceWithDiscount(0, selfAppliedCoupon);
@@ -92,7 +92,7 @@ function CouponTopBar({ ...rest }) {
           color={hexColor.green}
           borderRadius="3px"
           fontWeight="bold"
-          onClick={() => router.push(`/checkout${enrollQuerys}`)}
+          onClick={() => router.push(purchaseHref || `/checkout${enrollQuerys}`)}
         >
           <Text size="auto" style={{ textWrap: 'nowrap' }}>
             {`${t('coupon-bar.see-prices')} →`}

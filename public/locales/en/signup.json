@@ -163,6 +163,9 @@
     "enroll-quarterly-subscription": "Join now from {{price}}/mo.",
     "enroll-half-year-subscription": "Join now from {{price}}/mo.",
     "enroll-yearly-subscription": "Join now from {{price}}/mo.",
+    "enroll-from-price": "Enroll from {{price}}",
+    "enroll-from-monthly": "Enroll from {{price}}/mo",
+    "enroll-from-yearly": "Enroll from {{price}}/yr",
     "free": "Totally free",
     "free-trial-period": "Free trial for {{qty}} {{period}}",
     "trial": "Trial for 1 month",
@@ -174,7 +177,7 @@
     "installments": "Installments",
     "quarterly": "Quarterly",
     "half-yearly": "Half yearly",
-    "yearly": "per month",
+    "yearly": "per year",
     "financing": "Financing"
   },
   "validators": {

@@ -8,7 +8,7 @@ import useRigo from '../../hooks/useRigo';
 import useCohortHandler from '../../hooks/useCohortHandler';
 import useCustomToast from '../../hooks/useCustomToast';
 import { usePersistentBySession } from '../../hooks/usePersistent';
-import { usePlanPrice } from '../../utils/getPriceWithDiscount';
+import { usePlanPrice, handlePriceTextWithCoupon } from '../../utils/getPriceWithDiscount';
 import useSession from '../../hooks/useSession';
 import bc from '../../services/breathecode';
 import { getCohort } from '../../lib/admissions';
@@ -16,7 +16,8 @@ import { processRelatedAssignments } from '../../utils/cohorts';
 import { adjustNumberBeetwenMinMax, cleanObject, setStorageItem, isWindow, getBrowserInfo, getQueryString } from '../../utils';
 import { parseQuerys } from '../../utils/url';
 import { BREATHECODE_HOST, ORIGIN_HOST, BASE_COURSE } from '../../utils/variables';
-import { SUBS_STATUS, fetchSuggestedPlan, getAllMySubscriptions, getTranslations } from '../../handlers/subscriptions';
+import { SUBS_STATUS, generatePlan, getAllMySubscriptions, getTranslations } from '../../handlers/subscriptions';
+import { filterOffersByCourseCohort, getLowestPayableOption, getPlanOffers } from '../../lib/planOffers';
 import { error } from '../../utils/logging';
 import { reportDatalayer } from '../../utils/requests';
 import axiosInstance from '../../axios';
@@ -32,7 +33,7 @@ export const useBootcamp = () => {
   const [isCtaVisible, setIsCtaVisible] = useState(false);
   const [showVideoInCta, setShowVideoInCta] = useState(true);
   const [allDiscounts, setAllDiscounts] = useState([]);
-  const { isAuthenticated, user, logout, reSetUserAndCohorts } = useAuth();
+  const { isAuthenticated, user, logout, reSetUserAndCohorts, isLoading: isAuthLoading } = useAuth();
   const { hexColor, backgroundColor, fontColor, borderColor, complementaryBlue, featuredColor, backgroundColor7, backgroundColor8 } = useStyle();
   const { isRigoInitialized, rigo } = useRigo();
   const { setCohortSession } = useCohortHandler();
@@ -95,13 +96,21 @@ export const useBootcamp = () => {
     ...(suggestedPlanAddonsSlugs && { plan_addons: suggestedPlanAddonsSlugs }),
   }) : `?plan=${data?.plan_slug}&cohort=${cohortId}&course=${data?.slug}${suggestedPlanAddonsSlugs ? `&plan_addons=${suggestedPlanAddonsSlugs}` : ''}`;
 
-  const featurePrice = planPriceFormatter(featuredPlanToEnroll, planList, allDiscounts);
-  const featurePriceOriginal = planPriceFormatter(featuredPlanToEnroll, planList, []);
+  const isMultipleSuggested = planData?.purchaseMode === 'pricing';
+  const featurePrice = isMultipleSuggested
+    ? planData?.lowestOfferLabel
+    : planPriceFormatter(featuredPlanToEnroll, planList, allDiscounts);
+  const featurePriceOriginal = isMultipleSuggested
+    ? planData?.lowestOfferOriginalLabel
+    : planPriceFormatter(featuredPlanToEnroll, planList, []);
   const hasFeaturePriceDiscount = (
     allDiscounts.length > 0
     && !featuredPlanToEnroll?.isFreeTier
     && featurePriceOriginal !== featurePrice
   );
+  const purchaseHref = isMultipleSuggested
+    ? planData?.pricingHref
+    : `/checkout${enrollQuerys}`;
 
   const getAlternativeTranslation = (slug, params = {}, options = {}) => {
     const keys = slug.split('.');
@@ -224,7 +233,7 @@ export const useBootcamp = () => {
     setInitialDataIsFetching(true);
 
     try {
-      const { data: courseData } = await bc.marketing({ lang, countryCode }).getCourse(courseSlug);
+      const { data: courseData } = await bc.marketing({ lang, country_code: countryCode }).getCourse(courseSlug);
 
       if (courseData?.status_code === 404) {
         throw new Error('Course not found');
@@ -359,7 +368,76 @@ export const useBootcamp = () => {
         }
       };
 
-      const formatedPlanData = await fetchSuggestedPlan(courseData?.plan_slug, translationsObj, 'mkt_plans', countryCode).then((finalData) => finalData);
+      const coursePlanData = await generatePlan(courseData?.plan_slug, translationsObj, countryCode);
+      const userPlanSlugs = isAuthenticated
+        ? [...new Set(
+          ((await getAllMySubscriptions()) || [])
+            .filter((subscription) => {
+              const status = subscription?.status;
+              const subscriptionCancelledButValid = status === 'CANCELLED' && (
+                (subscription?.valid_until && new Date(subscription.valid_until) > new Date())
+                || (subscription?.next_payment_at && new Date(subscription.next_payment_at) > new Date())
+              );
+              return status === SUBS_STATUS.ACTIVE
+                || status === SUBS_STATUS.FREE_TRIAL
+                || status === SUBS_STATUS.FULLY_PAID
+                || status === SUBS_STATUS.PAYMENT_ISSUE
+                || subscriptionCancelledButValid;
+            })
+            .map((subscription) => subscription?.plans?.[0]?.slug)
+            .filter(Boolean),
+        )]
+        : [];
+      let matchingOffers = [];
+      if (userPlanSlugs.length > 0) {
+        const offerLists = await Promise.all(userPlanSlugs.map((originalPlan) => getPlanOffers({
+          originalPlan,
+          countryCode,
+        })));
+        const seenSuggestedSlugs = new Set();
+        const offers = offerLists.flat().filter((offer) => {
+          const suggestedSlug = offer?.suggested_plan?.slug;
+          if (!suggestedSlug || seenSuggestedSlugs.has(suggestedSlug)) return false;
+          seenSuggestedSlugs.add(suggestedSlug);
+          return true;
+        });
+        matchingOffers = filterOffersByCourseCohort(offers, courseData?.cohort?.slug);
+      }
+
+      let formatedPlanData = {
+        ...coursePlanData,
+        planList: coursePlanData?.plans || [],
+        purchaseMode: 'checkout',
+      };
+      let couponPlanSlug = courseData?.plan_slug;
+
+      if (matchingOffers.length === 1) {
+        const suggestedPlanData = await generatePlan(matchingOffers[0]?.suggested_plan?.slug, translationsObj, countryCode);
+        formatedPlanData = {
+          ...suggestedPlanData,
+          planList: suggestedPlanData?.plans || [],
+          purchaseMode: 'checkout',
+        };
+        couponPlanSlug = matchingOffers[0]?.suggested_plan?.slug;
+      }
+
+      if (matchingOffers.length > 1) {
+        const suggestedPlansData = await Promise.all(matchingOffers.map((offer) => (
+          generatePlan(offer?.suggested_plan?.slug, translationsObj, countryCode)
+        )));
+        const lowestOption = getLowestPayableOption([coursePlanData, ...suggestedPlansData]);
+        const pricingPlanSlug = matchingOffers[0]?.original_plan?.slug || courseData?.plan_slug;
+        const pricingHref = `/pricing?plan=${pricingPlanSlug}&course=${courseData?.slug}`;
+        formatedPlanData = {
+          ...coursePlanData,
+          planList: coursePlanData?.plans || [],
+          purchaseMode: 'pricing',
+          pricingHref,
+          fromOption: lowestOption,
+        };
+        couponPlanSlug = lowestOption?.plan_slug || courseData?.plan_slug;
+      }
+
       const modulesInfo = await getModulesInfo();
 
       const studentList = await bc.admissions({ roles: 'STUDENT', cohort_id: courseData?.cohort?.id }).getPublicMembers()
@@ -382,10 +460,29 @@ export const useBootcamp = () => {
         l.user.id === instructor.user.id
       )) === index) : [];
 
-      await getSelfAppliedCoupon(formatedPlanData.plans?.suggested_plan?.slug || formatedPlanData.plans?.original_plan?.slug);
+      await getSelfAppliedCoupon(couponPlanSlug);
       const couponOnQuery = await getQueryString('coupon');
-      const { data: allCouponsApplied } = await bc.payment({ coupons: [couponOnQuery || coupon], plan: formatedPlanData.plans?.suggested_plan?.slug || formatedPlanData.plans?.original_plan?.slug, countryCode }).verifyCoupon();
+      const { data: allCouponsApplied } = await bc.payment({ coupons: [couponOnQuery || coupon], plan: couponPlanSlug, country_code: countryCode }).verifyCoupon();
       setAllDiscounts(allCouponsApplied);
+
+      if (formatedPlanData?.purchaseMode === 'pricing' && formatedPlanData?.fromOption) {
+        const { fromOption } = formatedPlanData;
+        const formatFromLabel = (discounts) => {
+          const priceLabel = handlePriceTextWithCoupon(fromOption?.priceText, discounts);
+          if (fromOption?.period === 'YEAR') {
+            return t('signup:info.enroll-from-yearly', { price: priceLabel }, { default: `Enroll from ${priceLabel}/yr` });
+          }
+          if (fromOption?.period === 'MONTH' || fromOption?.period === 'FINANCING') {
+            return t('signup:info.enroll-from-monthly', { price: priceLabel }, { default: `Enroll from ${priceLabel}/mo` });
+          }
+          return t('signup:info.enroll-from-price', { price: priceLabel }, { default: `Enroll from ${priceLabel}` });
+        };
+        formatedPlanData = {
+          ...formatedPlanData,
+          lowestOfferLabel: formatFromLabel(allCouponsApplied),
+          lowestOfferOriginalLabel: formatFromLabel([]),
+        };
+      }
 
       setCohortData({
         cohortSyllabus,
@@ -567,8 +664,8 @@ export const useBootcamp = () => {
   }, []);
 
   useEffect(() => {
-    if (!isLoadingLocation) getInitialData();
-  }, [lang, pathname, isLoadingLocation]);
+    if (!isLoadingLocation && !isAuthLoading) getInitialData();
+  }, [lang, pathname, isLoadingLocation, isAuthLoading, isAuthenticated]);
 
   useEffect(() => {
     if (isAuthenticated) {
@@ -670,6 +767,7 @@ export const useBootcamp = () => {
     hasFeaturePriceDiscount,
     featuredPlanToEnroll,
     enrollQuerys,
+    purchaseHref,
     benefitsBullets,
     students,
     instructors,

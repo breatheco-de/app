@@ -6,6 +6,7 @@ import useTranslation from 'next-translate/useTranslation';
 import Text from './Text';
 import useStyle from '../hooks/useStyle';
 import { setStorageItem, slugToTitle } from '../utils';
+import { getPlanOfferDestination } from '../lib/planOffers';
 import Heading from './Heading';
 
 function UpgradeForConsumableView({ externalData }) {
@@ -17,8 +18,10 @@ function UpgradeForConsumableView({ externalData }) {
 
   const hasASuggestedPlan = externalData?.hasASuggestedPlan;
   const suggestedPlan = externalData?.suggestedPlan;
+  const suggestedPlans = externalData?.suggestedPlans || [];
   const hasBasePlan = externalData?.hasBasePlan;
   const basePlan = externalData?.basePlan;
+  const originalPlanSlug = externalData?.originalPlanSlug || basePlan?.slug;
   const allSubscriptions = externalData?.allSubscriptions || [];
   const event = externalData?.event || {};
   const academyService = externalData?.academyService || {};
@@ -62,18 +65,43 @@ function UpgradeForConsumableView({ externalData }) {
     },
   };
 
-  const alreadySubscribedToAll = hasBasePlan && hasASuggestedPlan;
+  const alreadySubscribedToAll = Boolean(hasASuggestedPlan);
   const noExistsConsumablesForUserSubscriptions = consumablesDictionary[type]?.subscriptionMatch?.length === 0;
 
   const handleGetConsumables = () => {
     setIsValidating(true);
     if (selectedIndex === 0 && !alreadySubscribedToAll) {
-      router.push({
-        pathname: '/checkout',
-        query: {
-          plan: suggestedPlan?.slug,
-        },
+      if (!hasBasePlan && basePlan?.slug) {
+        router.push({
+          pathname: '/checkout',
+          query: {
+            plan: basePlan.slug,
+          },
+        });
+        return;
+      }
+
+      const remainingSuggestedSlugs = suggestedPlans
+        .map((plan) => plan?.slug)
+        .filter((slug) => slug && !allSubscriptions.some((subscription) => subscription?.plans?.[0]?.slug === slug));
+      const destination = getPlanOfferDestination({
+        originalPlanSlug,
+        suggestedSlugs: remainingSuggestedSlugs.length > 0 ? remainingSuggestedSlugs : suggestedPlans.map((plan) => plan?.slug),
       });
+
+      if (destination) {
+        router.push(destination);
+        return;
+      }
+
+      if (suggestedPlan?.slug) {
+        router.push({
+          pathname: '/checkout',
+          query: {
+            plan: suggestedPlan.slug,
+          },
+        });
+      }
     }
 
     if (selectedIndex === 1) {

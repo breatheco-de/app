@@ -21,6 +21,7 @@ import {
 import { currenciesSymbols, BASE_PLAN, SILENT_CODE } from '../utils/variables';
 import { reportDatalayer } from '../utils/requests';
 import normalizeCheckoutBullets from '../utils/normalizeCheckoutBullets';
+import { getPlanOffers } from '../lib/planOffers';
 import { usePersistent } from './usePersistent';
 import useSession from './useSession';
 import useAuth from './useAuth';
@@ -453,49 +454,54 @@ const useSignup = () => {
  */
   const getSuggestedPlan = async (slug, ignoreProcessPlans = false) => {
     try {
-      const { data } = await bc.payment({
-        original_plan: slug,
-        country_code,
-      }).planOffer();
+      const offers = await getPlanOffers({
+        originalPlan: slug,
+        countryCode: country_code,
+      });
 
-      if (data?.length === 0) {
-        return null;
+      if (!offers?.length) {
+        return ignoreProcessPlans ? [] : null;
       }
 
-      const planComparison = data[0];
+      if (ignoreProcessPlans) {
+        return offers;
+      }
 
-      if (!ignoreProcessPlans) {
-        const originalPlan = planComparison?.original_plan;
-        const suggestedPlan = planComparison?.suggested_plan;
+      const originalPlan = offers[0]?.original_plan;
+      const dataForOriginPlan = originalPlan?.slug ? await processPlans(originalPlan, {
+        quarterly: false,
+        halfYearly: false,
+        planType: 'original',
+      }) : {};
 
-        const dataForOriginPlan = originalPlan.slug ? await processPlans(originalPlan, {
-          quarterly: false,
-          halfYearly: false,
-          planType: 'original',
-        }) : {};
-
-        const dataForSuggestedPlan = suggestedPlan.slug ? await processPlans(suggestedPlan, {
+      const processedSuggestedPlans = await Promise.all(offers.map(async (offer) => {
+        const suggestedPlan = offer?.suggested_plan;
+        if (!suggestedPlan?.slug) return null;
+        const dataForSuggestedPlan = await processPlans(suggestedPlan, {
           quarterly: false,
           halfYearly: false,
           planType: 'suggested',
-        }, translations) : {};
+        }, translations);
+        return {
+          ...dataForSuggestedPlan,
+          originData: suggestedPlan,
+        };
+      }));
+      const suggestedPlans = processedSuggestedPlans.filter(Boolean);
 
-        return ({
-          plans: {
-            original_plan: {
-              ...dataForOriginPlan,
-              originData: originalPlan,
-            },
-            suggested_plan: {
-              ...dataForSuggestedPlan,
-              originData: suggestedPlan,
-            },
+      return ({
+        plans: {
+          original_plan: {
+            ...dataForOriginPlan,
+            originData: originalPlan,
           },
-          details: planComparison?.details,
-          title: planComparison?.details?.title,
-        });
-      }
-      return planComparison;
+          suggested_plan: suggestedPlans[0] || {},
+          suggested_plans: suggestedPlans,
+        },
+        details: offers[0]?.details,
+        title: offers[0]?.details?.title,
+        offers,
+      });
     } catch (err) {
       return err?.response?.data;
     }
@@ -509,13 +515,17 @@ const useSignup = () => {
   const handleSuggestedPlan = async (planSlug, version = 'default') => {
     try {
       const suggestedPlanData = await getSuggestedPlan(planSlug);
+      const suggestedPlans = suggestedPlanData?.plans?.suggested_plans || [];
+      const suggestedPlanItems = suggestedPlans.flatMap((plan) => plan?.plans || []);
+
       if (version === 'default') {
-        if (!suggestedPlanData || suggestedPlanData.length === 0) {
+        if (!suggestedPlanData || suggestedPlans.length === 0) {
           const originalPlanData = await generatePlan(planSlug);
           return {
             plans: {
               original_plan: originalPlanData,
               suggested_plan: {},
+              suggested_plans: [],
             },
             details: {},
             title: originalPlanData?.title || '',
@@ -526,12 +536,12 @@ const useSignup = () => {
           ...suggestedPlanData,
           planList: [
             ...suggestedPlanData?.plans?.original_plan?.plans || [],
-            ...suggestedPlanData?.plans?.suggested_plan?.plans || [],
+            ...suggestedPlanItems,
           ],
         };
       }
       if (version === 'mkt_plans') {
-        if (!suggestedPlanData || suggestedPlanData.length === 0) {
+        if (!suggestedPlanData || suggestedPlans.length === 0) {
           const originalPlanData = await generatePlan(planSlug);
           return {
             ...originalPlanData,
@@ -539,6 +549,7 @@ const useSignup = () => {
             plans: {
               original_plan: originalPlanData,
               suggested_plan: {},
+              suggested_plans: [],
             },
             details: {},
             title: originalPlanData?.title || '',
@@ -547,20 +558,16 @@ const useSignup = () => {
         const originalPlanProps = suggestedPlanData.plans?.original_plan || {};
         const suggestedPlanProps = suggestedPlanData.plans?.suggested_plan || {};
         const originalPlan = originalPlanProps?.plans || [];
-        const suggestedPlan = suggestedPlanProps?.plans || [];
         const formatedPlanData = {
-          planList: [...originalPlan, ...suggestedPlan],
+          planList: originalPlan,
           plans: {
             original_plan: originalPlanProps,
             suggested_plan: suggestedPlanProps,
+            suggested_plans: suggestedPlans,
           },
-          slug: suggestedPlanProps?.slug || originalPlanProps.slug || '',
-          financingOptions: [
-            ...originalPlanProps?.financingOptions || [],
-            ...suggestedPlanProps?.financingOptions || []],
-          paymentOptions: [
-            ...originalPlanProps?.paymentOptions || [],
-            ...suggestedPlanProps?.paymentOptions || []],
+          slug: originalPlanProps.slug || '',
+          financingOptions: originalPlanProps?.financingOptions || [],
+          paymentOptions: originalPlanProps?.paymentOptions || [],
         };
 
         return formatedPlanData;
@@ -569,7 +576,7 @@ const useSignup = () => {
         ...suggestedPlanData,
         planList: [
           ...suggestedPlanData?.plans?.original_plan?.plans || [],
-          ...suggestedPlanData?.plans?.suggested_plan?.plans || [],
+          ...suggestedPlanItems,
         ],
       };
     } catch (error) {
@@ -586,26 +593,43 @@ const useSignup = () => {
   const validatePlanExistence = async (subscriptions, plan = '') => {
     const planSlug = plan || BASE_PLAN;
     try {
-      const planComparison = await getSuggestedPlan(planSlug, true);
-      const basePlan = planComparison?.original_plan;
-      const suggestedPlan = planComparison?.suggested_plan;
+      const offers = await getSuggestedPlan(planSlug, true);
+      const offerList = Array.isArray(offers) ? offers : [];
+      let basePlan = offerList[0]?.original_plan;
+      if (!basePlan?.slug) {
+        const resp = await bc.payment({ country_code }).getPlan(planSlug);
+        basePlan = resp?.data || {};
+      }
+      const suggestedPlans = offerList.map((offer) => offer?.suggested_plan).filter((suggested) => suggested?.slug);
+      const suggestedPlan = suggestedPlans[0] || {};
 
       const hasBasePlan = subscriptions.some((s) => s?.plans?.[0]?.slug === basePlan?.slug);
-      const hasASuggestedPlan = subscriptions.some((s) => s?.plans?.[0]?.slug === suggestedPlan?.slug);
+      const hasASuggestedPlan = suggestedPlans.some((suggested) => (
+        subscriptions.some((s) => s?.plans?.[0]?.slug === suggested?.slug)
+      ));
+      const hasAllSuggestedPlans = suggestedPlans.length > 0 && suggestedPlans.every((suggested) => (
+        subscriptions.some((s) => s?.plans?.[0]?.slug === suggested?.slug)
+      ));
 
       return {
         basePlan,
         suggestedPlan,
+        suggestedPlans,
+        originalPlanSlug: planSlug,
         hasBasePlan,
         hasASuggestedPlan,
+        hasAllSuggestedPlans,
         allSubscriptions: subscriptions,
       };
     } catch (error) {
       return {
         basePlan: {},
         suggestedPlan: {},
+        suggestedPlans: [],
+        originalPlanSlug: planSlug,
         hasBasePlan: false,
         hasASuggestedPlan: false,
+        hasAllSuggestedPlans: false,
         allSubscriptions: subscriptions,
       };
     }

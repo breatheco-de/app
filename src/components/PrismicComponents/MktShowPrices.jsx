@@ -39,6 +39,7 @@ function MktShowPrices({
   }, [router, externalPlanProps]);
 
   const bullets = pricingMktInfo.length > 0 ? pricingMktInfo : t('course-default-bullets', {}, { returnObjects: true });
+  const checkoutHref = planProps?.purchaseMode === 'pricing' ? planProps?.pricingHref : '';
 
   return planProps?.slug ? (
     <Box
@@ -53,6 +54,15 @@ function MktShowPrices({
         subtitle={subtitle}
         list={planProps?.paymentOptions?.length > 0 ? planProps?.paymentOptions : planProps?.consumableOptions}
         handleUpgrade={(item) => {
+          if (checkoutHref) {
+            const doPush = () => router.push(checkoutHref);
+            if (typeof onBeforeCheckout === 'function') {
+              onBeforeCheckout(doPush);
+            } else {
+              doPush();
+            }
+            return;
+          }
           const queryParams = {
             plan: item?.plan_slug,
             plan_id: item?.plan_id,
@@ -74,6 +84,8 @@ function MktShowPrices({
         finance={planProps?.financingOptions}
         bullets={bullets}
         paymentSwitchPlacement={paymentSwitchPlacement}
+        lowestOfferLabel={planProps?.lowestOfferLabel}
+        lowestOfferOriginalLabel={planProps?.lowestOfferOriginalLabel}
       />
     </Box>
   ) : (
