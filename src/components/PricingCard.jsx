@@ -9,11 +9,11 @@ import useSignup from '../hooks/useSignup';
 import Text from './Text';
 import Icon from './Icon';
 import { parseQuerys } from '../utils/url';
-import { getQueryString, isWindow, slugToTitle } from '../utils';
+import { getQueryString, slugToTitle } from '../utils';
 import { usePersistentBySession } from '../hooks/usePersistent';
 import { currenciesSymbols } from '../utils/variables';
 
-export default function PricingCard({ item, courseData, isFetching, relatedSubscription, moneyBack, ...rest }) {
+export default function PricingCard({ item, courseData, isFetching, relatedSubscription, moneyBack, showPlanTitle, ...rest }) {
   const { t, lang } = useTranslation('signup');
   const { getPriceWithDiscount, state } = useSignup();
   const { selfAppliedCoupon } = state;
@@ -24,7 +24,8 @@ export default function PricingCard({ item, courseData, isFetching, relatedSubsc
   const queryCoupon = getQueryString('coupon');
   const [coupon] = usePersistentBySession('coupon', []);
 
-  const courseCoupon = selfAppliedCoupon?.plan === item?.plan_slug && selfAppliedCoupon;
+  const courseCoupon = item?.appliedCoupon
+    || (selfAppliedCoupon?.plan === item?.plan_slug && selfAppliedCoupon);
   const currencySymbol = currenciesSymbols[item?.currency?.code] || '$';
 
   const priceProcessed = useMemo(() => getPriceWithDiscount(
@@ -58,29 +59,33 @@ export default function PricingCard({ item, courseData, isFetching, relatedSubsc
     },
   };
 
-  const viewProps = item?.price > 0 ? utilProps.premium : (utilProps?.[item?.planType] || utilProps.basic);
+  const isOriginalPlan = item?.planType === 'original';
+  const viewProps = item?.price > 0 && !isOriginalPlan
+    ? utilProps.premium
+    : (utilProps?.[item?.planType] || utilProps.basic);
   const color = viewProps?.color;
   const border = viewProps?.border;
   const featured = viewProps?.featured;
   const featuredInfo = item?.featured_info;
   const serviceItems = item?.service_items;
-  const hookMessage = item?.title;
+  const hookMessage = showPlanTitle && item?.plan_title ? item.plan_title : item?.title;
   const addedFeatures = item?.added_features;
   const headingDescription = item?.description;
-  const isOriginalPlan = item?.planType === 'original';
   const existsOptionList = item?.optionList?.length > 1;
   const manyMonths = selectedFinancing?.how_many_months || item?.optionList?.[0]?.how_many_months;
   const isPayable = item?.price > 0;
+  const useCompactPrice = !isOriginalPlan;
   const isTotallyFree = item?.type === 'FREE';
   const alreadyHaveIt = relatedSubscription?.plans?.[0]?.slug === item?.plan_slug;
   const buttonProps = {
     variant: item?.button?.variant || 'default',
-    color: item?.button?.color || '#fff',
-    background: item?.button?.background || hexColor.blueDefault,
+    color: isOriginalPlan ? '#fff' : (item?.button?.color || '#fff'),
+    background: isOriginalPlan ? hexColor.blueDefault : (item?.button?.background || hexColor.blueDefault),
     title: item?.button?.title || item?.button || t('pricing.premium-plan.button.title'),
   };
 
-  const handlePlan = () => {
+  const planHref = useMemo(() => {
+    if (isBootcampOrCustomType) return item?.button_link || '';
     const langPath = lang === 'en' ? '' : `/${lang}`;
     const qs = parseQuerys({
       plan: selectedFinancing?.plan_slug || item?.plan_slug,
@@ -88,18 +93,49 @@ export default function PricingCard({ item, courseData, isFetching, relatedSubsc
       coupon: coupon || queryCoupon,
       cohort: courseData?.cohort?.id,
     });
-
-    if (isWindow) {
-      if (isBootcampOrCustomType) {
-        window.location.href = item?.button_link;
-      } else {
-        window.location.href = `${langPath}/checkout${qs}`;
-      }
-    }
-  };
+    return `${langPath}/checkout${qs}`;
+  }, [
+    isBootcampOrCustomType,
+    item?.button_link,
+    item?.plan_slug,
+    item?.plan_id,
+    selectedFinancing,
+    coupon,
+    queryCoupon,
+    courseData?.cohort?.id,
+    lang,
+  ]);
 
   const toggleAccordion = () => setAccordionState(!accordionState);
   const sortPriority = (a, b) => a.sort_priority - b.sort_priority;
+  const getFeaturedItemView = (info) => {
+    if (info?.service?.slug) {
+      return {
+        key: info.service.slug,
+        title: info.service.title || slugToTitle(info.service.slug),
+        description: info.features?.[0]?.description || '',
+        hasDescription: info.features?.length > 0,
+        iconUrl: info.service.icon_url,
+        icon: info.service.icon,
+        iconColor: info.service.icon_color,
+        isHtmlDescription: true,
+      };
+    }
+
+    if (info?.title || info?.description) {
+      return {
+        key: `${info.title || ''}-${info.description || ''}`,
+        title: info.title || '',
+        description: info.description || '',
+        hasDescription: Boolean(info.description),
+        icon: 'checked2',
+        isPlanFeature: true,
+        isHtmlDescription: false,
+      };
+    }
+
+    return null;
+  };
 
   function calculateCouponOnFinancing(price, discountValue, discountType) {
     if (typeof price !== 'number' || typeof discountValue !== 'number') {
@@ -181,7 +217,7 @@ export default function PricingCard({ item, courseData, isFetching, relatedSubsc
         <Box>
           {!isBootcampOrCustomType ? (
             <>
-              {!isOriginalPlan ? (
+              {useCompactPrice ? (
                 <Box display="flex" height="75px" alignItems="center" justifyContent="center" gridGap="4px">
                   {isFetching ? (
                     <Skeleton height="48px" width="10rem" borderRadius="4px" />
@@ -229,7 +265,7 @@ export default function PricingCard({ item, courseData, isFetching, relatedSubsc
                       color={color}
                       width={(isPayable || !isTotallyFree) ? 'auto' : '80%'}
                       fontFamily="Space Grotesk Variable"
-                      margin={(!isPayable && !isTotallyFree) ? '0' : '2rem auto 2.5rem auto'}
+                      margin={isTotallyFree ? '2rem auto 2.5rem auto' : '0'}
                       fontSize={isPayable ? 'var(--heading-xl)' : '38px'}
                       fontWeight={700}
                       textAlign="center"
@@ -295,12 +331,13 @@ export default function PricingCard({ item, courseData, isFetching, relatedSubsc
           ) : (
             <>
               <Button
+                as="a"
+                href={isFetching ? undefined : planHref}
                 isLoading={isFetching}
                 margin={isBootcampOrCustomType ? '16px auto auto' : '0 auto'}
                 variant={buttonProps.variant}
                 color={buttonProps.color}
                 borderColor={buttonProps.borderColor}
-                onClick={handlePlan}
                 display="flex"
                 gridGap="10px"
                 background={buttonProps.background}
@@ -308,6 +345,7 @@ export default function PricingCard({ item, courseData, isFetching, relatedSubsc
                 width="100%"
                 textAlign="center"
                 padding="0 24px"
+                _hover={{ textDecoration: 'none' }}
               >
                 {!isOriginalPlan && !isBootcampOrCustomType && (
                   <Icon icon="graduationCap" color={buttonProps.color} width="24px" height="24px" />
@@ -370,7 +408,7 @@ export default function PricingCard({ item, courseData, isFetching, relatedSubsc
                 </AccordionPanel>
               </AccordionItem>
               {courseCoupon?.discount_type === 'FIXED_PRICE' && selectedFinancing?.period === 'FINANCING' && (
-                <Text textAlign="center" fontWeight="300" size="xs" marginTop="10px" color="white">
+                <Text textAlign="center" fontWeight="300" size="xs" marginTop="10px" color={color}>
                   {t('fixed-price-disclaimer')}
                 </Text>
               )}
@@ -415,90 +453,116 @@ export default function PricingCard({ item, courseData, isFetching, relatedSubsc
             );
           }) : (
             <>
-              {featuredInfo?.sort(sortPriority)?.map((info) => info?.service?.slug && (
-                <Box key={info?.service?.slug} display="flex" gridGap="8px">
-                  {info?.service?.icon_url
-                    ? (
-                      <Image
-                        src={info.service.icon_url}
-                        width={16}
-                        height={16}
-                        style={{ objectFit: 'cover' }}
-                        alt="Icon for service item"
-                        margin="5px 0 0 0"
-                      />
-                    ) : (
-                      <Icon
-                        icon={info.service.icon}
-                        fill={hexColor.blueDefault}
-                        color={info.service.icon_color || hexColor.blueDefault}
-                        width="25px"
-                        height="22px"
-                        margin="5px 0 0 0"
-                      />
-                    )}
-                  <Box>
-                    <Text size="16px" fontWeight={700} textAlign="left">
-                      {info?.service?.title || slugToTitle(info?.service?.slug)}
-                    </Text>
-                    {info.features?.length > 0 && (
-                      <Text
-                        size="14px"
-                        textAlign="left"
-                        dangerouslySetInnerHTML={{ __html: info.features?.[0]?.description }}
-                      />
-                    )}
+              {featuredInfo?.sort(sortPriority)?.map((info) => {
+                const featuredItem = getFeaturedItemView(info);
+                if (!featuredItem) return null;
+
+                return (
+                  <Box key={featuredItem.key} display="flex" gridGap="8px">
+                    {featuredItem.iconUrl
+                      ? (
+                        <Image
+                          src={featuredItem.iconUrl}
+                          width={16}
+                          height={16}
+                          style={{ objectFit: 'cover' }}
+                          alt="Icon for service item"
+                          margin="5px 0 0 0"
+                        />
+                      ) : (
+                        <Icon
+                          icon={featuredItem.icon}
+                          fill={hexColor.blueDefault}
+                          color={featuredItem.iconColor || hexColor.blueDefault}
+                          width={featuredItem.isPlanFeature ? '20px' : '25px'}
+                          height={featuredItem.isPlanFeature ? '16px' : '22px'}
+                          margin="5px 0 0 0"
+                        />
+                      )}
+                    <Box>
+                      {featuredItem.title && (
+                        <Text size="16px" fontWeight={700} textAlign="left">
+                          {featuredItem.title}
+                        </Text>
+                      )}
+                      {featuredItem.hasDescription && (
+                        featuredItem.isHtmlDescription ? (
+                          <Text
+                            size="14px"
+                            textAlign="left"
+                            dangerouslySetInnerHTML={{ __html: featuredItem.description }}
+                          />
+                        ) : (
+                          <Text size="14px" textAlign="left">
+                            {featuredItem.description}
+                          </Text>
+                        )
+                      )}
+                    </Box>
                   </Box>
-                </Box>
-              ))}
+                );
+              })}
             </>
           )}
         </Flex>
 
         <Accordion display={{ base: 'flex', md: 'none' }} allowMultiple flexDirection="column" gridGap="2px" mt="16px">
-          {featuredInfo?.sort(sortPriority)?.map((info) => info?.service?.slug && (
-            <AccordionItem key={`responsive-${info?.service?.slug}`} display="flex" flexDirection="column" gridGap="2px" border={0}>
-              <AccordionButton padding="8px 0">
-                <Box display="flex" gridGap="10px" flex="1" textAlign="left">
-                  {info?.service?.icon_url
-                    ? (
-                      <Image
-                        src={info?.service?.icon_url}
-                        width={16}
-                        height={16}
-                        style={{ objectFit: 'cover' }}
-                        alt="Icon for service item"
-                        margin="5px 0 0 0"
+          {featuredInfo?.sort(sortPriority)?.map((info) => {
+            const featuredItem = getFeaturedItemView(info);
+            if (!featuredItem) return null;
+
+            return (
+              <AccordionItem key={`responsive-${featuredItem.key}`} display="flex" flexDirection="column" gridGap="2px" border={0}>
+                <AccordionButton padding="8px 0">
+                  <Box display="flex" gridGap="10px" flex="1" textAlign="left">
+                    {featuredItem.iconUrl
+                      ? (
+                        <Image
+                          src={featuredItem.iconUrl}
+                          width={16}
+                          height={16}
+                          style={{ objectFit: 'cover' }}
+                          alt="Icon for service item"
+                          margin="5px 0 0 0"
+                        />
+                      ) : (
+                        <Icon
+                          icon={featuredItem.icon}
+                          fill={hexColor.blueDefault}
+                          color={featuredItem.iconColor || hexColor.blueDefault}
+                          width={featuredItem.isPlanFeature ? '20px' : '25px'}
+                          height={featuredItem.isPlanFeature ? '16px' : '22px'}
+                          margin="5px 0 0 0"
+                        />
+                      )}
+                    {featuredItem.title && (
+                      <Text size="16px" fontWeight={700} textAlign="left">
+                        {featuredItem.title}
+                      </Text>
+                    )}
+                  </Box>
+                  {featuredItem.hasDescription && (
+                    <AccordionIcon />
+                  )}
+                </AccordionButton>
+                {featuredItem.hasDescription && (
+                  <AccordionPanel padding="0 24px 16px 24px">
+                    {featuredItem.isHtmlDescription ? (
+                      <Text
+                        size="14px"
+                        textAlign="left"
+                        dangerouslySetInnerHTML={{ __html: featuredItem.description }}
                       />
                     ) : (
-                      <Icon
-                        icon={info?.service?.icon}
-                        fill={hexColor.blueDefault}
-                        color={hexColor.blueDefault}
-                        width="25px"
-                        height="22px"
-                        margin="5px 0 0 0"
-                      />
+                      <Text size="14px" textAlign="left">
+                        {featuredItem.description}
+                      </Text>
                     )}
-                  <Text size="16px" fontWeight={700} textAlign="left">
-                    {info?.service?.title || slugToTitle(info?.service?.slug)}
-                  </Text>
-                </Box>
-                {info.features?.length > 0 && (
-                  <AccordionIcon />
+                  </AccordionPanel>
                 )}
-              </AccordionButton>
-              {info.features?.length > 0 && (
-                <AccordionPanel padding="0 24px 16px 24px">
-                  <Text
-                    size="14px"
-                    textAlign="left"
-                    dangerouslySetInnerHTML={{ __html: info.features?.[0]?.description }}
-                  />
-                </AccordionPanel>
-              )}
-            </AccordionItem>
-          ))}
+              </AccordionItem>
+            );
+          })}
         </Accordion>
       </Flex>
       {addedFeatures && (
@@ -523,11 +587,13 @@ PricingCard.propTypes = {
   relatedSubscription: PropTypes.objectOf(PropTypes.oneOfType([PropTypes.string, PropTypes.array, PropTypes.object])),
   isFetching: PropTypes.bool,
   moneyBack: PropTypes.bool,
+  showPlanTitle: PropTypes.bool,
   courseData: PropTypes.objectOf(PropTypes.oneOfType([PropTypes.string, PropTypes.array, PropTypes.object])),
 };
 PricingCard.defaultProps = {
   relatedSubscription: {},
   isFetching: false,
   moneyBack: false,
+  showPlanTitle: false,
   courseData: {},
 };

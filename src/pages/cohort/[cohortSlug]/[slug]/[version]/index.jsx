@@ -442,7 +442,7 @@ function Dashboard() {
         title: (
           <span
             dangerouslySetInnerHTML={{
-              __html: t('free-trial-msg', { link: '/profile/subscriptions' }),
+              __html: t('free-trial-msg', { link: `/pricing?plan=${currentSubscription?.plans?.[0]?.slug || ''}` }),
             }}
           />
         ),

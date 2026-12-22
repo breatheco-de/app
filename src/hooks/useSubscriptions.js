@@ -4,6 +4,8 @@ import subscriptionAction from '../store/actions/subscriptionAction';
 import bc from '../services/breathecode';
 import useCustomToast from './useCustomToast';
 import { toCapitalize, unSlugify } from '../utils';
+import { getPlanOffers } from '../lib/planOffers';
+import useSession from './useSession';
 
 let subscriptionsViewOpen = false;
 
@@ -19,6 +21,8 @@ const useSubscriptions = () => {
   } = signupAction();
   const { createToast } = useCustomToast({ toastId: 'canceling-subscription-error-action' });
   const router = useRouter();
+  const { location } = useSession();
+  const countryCode = location?.countryShort;
 
   const SUBS_STATUS = {
     ACTIVE: 'ACTIVE',
@@ -29,27 +33,31 @@ const useSubscriptions = () => {
   };
 
   const getPlanOffer = async (slug) => {
-    const { data } = await bc.payment({
-      original_plan: slug,
-    }).planOffer();
+    const offers = await getPlanOffers({
+      originalPlan: slug,
+      countryCode,
+    });
 
-    const currentOffer = data.find((item) => item.original_plan?.slug === slug);
-
-    return currentOffer;
+    return offers;
   };
 
   const managePlanOffer = async ({ slug }) => {
     try {
-      const currentOffer = await getPlanOffer(slug);
+      const offers = await getPlanOffer(slug);
+      const suggestedPlans = (offers || [])
+        .map((offer) => offer?.suggested_plan)
+        .filter((plan) => plan?.slug);
 
-      // find out if a plan has a plan offer
-      const offerData = currentOffer?.suggested_plan;
-      if (offerData) {
-        const outOfConsumables = currentOffer.original_plan?.service_items.some((item) => item.how_many === 0);
+      if (suggestedPlans.length > 0) {
+        const firstSuggested = suggestedPlans[0];
+        const outOfConsumables = offers[0]?.original_plan?.service_items?.some((item) => item.how_many === 0);
 
         return {
-          title: toCapitalize(unSlugify(String(offerData.slug))),
-          slug: offerData.slug,
+          title: toCapitalize(unSlugify(String(firstSuggested.slug))),
+          slug: firstSuggested.slug,
+          slugs: suggestedPlans.map((plan) => plan.slug),
+          suggestedPlans,
+          originalPlanSlug: slug,
           outOfConsumables,
         };
       }

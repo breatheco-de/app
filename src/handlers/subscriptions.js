@@ -3,6 +3,7 @@ import { slugToTitle, unSlugifyCapitalize } from '../utils';
 import normalizeCheckoutBullets from '../utils/normalizeCheckoutBullets';
 import { BASE_PLAN, currenciesSymbols } from '../utils/variables';
 import bc from '../services/breathecode';
+import { getPlanOffers } from '../lib/planOffers';
 
 const getLegacyCheckoutFeaturedInfo = async (planSlug, fallbackFeaturedInfo, locale = 'en') => {
   if (typeof window === 'undefined') return fallbackFeaturedInfo;
@@ -337,55 +338,65 @@ export const getTranslations = (t = () => { }) => {
  * @param {boolean} ignoreProcessPlans - Whether to ignore processing the plans (optional)
  * @returns {Promise<object>} - The suggested with formated data data.
  */
-export const getSuggestedPlan = (slug, translations = {}, ignoreProcessPlans = false, country_code) => bc.payment({
-  original_plan: slug,
-  country_code,
-}).planOffer()
-  .then(async (resp) => {
-    const data = resp?.data;
-    const planComparison = data[0];
+export const getSuggestedPlan = async (slug, translations = {}, ignoreProcessPlans = false, country_code) => {
+  try {
+    const offers = await getPlanOffers({
+      originalPlan: slug,
+      countryCode: country_code,
+    });
 
-    if (data?.length === 0) {
-      return ({
+    if (!offers?.length) {
+      return ignoreProcessPlans ? [] : ({
         status_code: 404,
         detail: 'No suggested plan found',
       });
     }
-    if (!ignoreProcessPlans) {
-      const originalPlan = planComparison?.original_plan;
-      const suggestedPlan = planComparison?.suggested_plan;
 
-      const dataForOriginPlan = originalPlan?.slug ? await processPlans(originalPlan, {
-        quarterly: false,
-        halfYearly: false,
-        planType: 'original',
-        country_code,
-      }, translations) : {};
-      const dataForSuggestedPlan = suggestedPlan?.slug ? await processPlans(suggestedPlan, {
+    if (ignoreProcessPlans) {
+      return offers;
+    }
+
+    const originalPlan = offers[0]?.original_plan;
+    const dataForOriginPlan = originalPlan?.slug ? await processPlans(originalPlan, {
+      quarterly: false,
+      halfYearly: false,
+      planType: 'original',
+      country_code,
+    }, translations) : {};
+
+    const processedSuggestedPlans = await Promise.all(offers.map(async (offer) => {
+      const suggestedPlan = offer?.suggested_plan;
+      if (!suggestedPlan?.slug) return null;
+      const dataForSuggestedPlan = await processPlans(suggestedPlan, {
         quarterly: false,
         halfYearly: false,
         planType: 'suggested',
         country_code,
-      }, translations) : {};
+      }, translations);
+      return {
+        ...dataForSuggestedPlan,
+        originData: suggestedPlan,
+      };
+    }));
+    const suggestedPlans = processedSuggestedPlans.filter(Boolean);
 
-      return ({
-        plans: {
-          original_plan: {
-            ...dataForOriginPlan,
-            originData: originalPlan,
-          },
-          suggested_plan: {
-            ...dataForSuggestedPlan,
-            originData: suggestedPlan,
-          },
+    return ({
+      plans: {
+        original_plan: {
+          ...dataForOriginPlan,
+          originData: originalPlan,
         },
-        details: planComparison?.details,
-        title: planComparison?.details?.title,
-      });
-    }
-    return planComparison;
-  })
-  .catch((err) => err?.response?.data);
+        suggested_plan: suggestedPlans[0] || {},
+        suggested_plans: suggestedPlans,
+      },
+      details: offers[0]?.details,
+      title: offers[0]?.details?.title,
+      offers,
+    });
+  } catch (err) {
+    return err?.response?.data;
+  }
+};
 
 /**
  * @param {String} planSlug Original plan slug
@@ -395,13 +406,17 @@ export const getSuggestedPlan = (slug, translations = {}, ignoreProcessPlans = f
 export const fetchSuggestedPlan = async (planSlug, translationsObj = {}, version = 'default', country_code) => {
   try {
     const suggestedPlanData = await getSuggestedPlan(planSlug, translationsObj, false, country_code);
+    const suggestedPlans = suggestedPlanData?.plans?.suggested_plans || [];
+    const suggestedPlanItems = suggestedPlans.flatMap((plan) => plan?.plans || []);
+
     if (version === 'default') {
-      if (suggestedPlanData?.status_code === 404 || suggestedPlanData?.length === 0) {
+      if (suggestedPlanData?.status_code === 404 || suggestedPlans.length === 0) {
         const originalPlanData = await generatePlan(planSlug, translationsObj, country_code);
         return {
           plans: {
             original_plan: originalPlanData,
             suggested_plan: {},
+            suggested_plans: [],
           },
           details: {},
           title: originalPlanData?.title || '',
@@ -412,16 +427,12 @@ export const fetchSuggestedPlan = async (planSlug, translationsObj = {}, version
         ...suggestedPlanData,
         planList: [
           ...suggestedPlanData?.plans?.original_plan?.plans || [],
-          ...suggestedPlanData?.plans?.suggested_plan?.plans || [],
+          ...suggestedPlanItems,
         ],
       };
     }
     if (version === 'mkt_plans') {
-      const originalPlanProps = suggestedPlanData.plans?.original_plan || {};
-      const suggestedPlanProps = suggestedPlanData.plans?.suggested_plan || {};
-      const originalPlan = originalPlanProps?.plans || [];
-      const suggestedPlan = suggestedPlanProps?.plans || [];
-      if (suggestedPlanData?.status_code === 404 || suggestedPlanData?.length === 0) {
+      if (suggestedPlanData?.status_code === 404 || suggestedPlans.length === 0) {
         const originalPlanData = await generatePlan(planSlug, translationsObj, country_code);
         return {
           ...originalPlanData,
@@ -429,24 +440,25 @@ export const fetchSuggestedPlan = async (planSlug, translationsObj = {}, version
           plans: {
             original_plan: originalPlanData,
             suggested_plan: {},
+            suggested_plans: [],
           },
           details: {},
           title: originalPlanData?.title || '',
         };
       }
+      const originalPlanProps = suggestedPlanData.plans?.original_plan || {};
+      const suggestedPlanProps = suggestedPlanData.plans?.suggested_plan || {};
+      const originalPlan = originalPlanProps?.plans || [];
       const formatedPlanData = {
-        planList: [...originalPlan, ...suggestedPlan],
+        planList: originalPlan,
         plans: {
           original_plan: originalPlanProps,
           suggested_plan: suggestedPlanProps,
+          suggested_plans: suggestedPlans,
         },
-        slug: suggestedPlanProps?.slug || originalPlanProps.slug || '',
-        financingOptions: [
-          ...originalPlanProps?.financingOptions || [],
-          ...suggestedPlanProps?.financingOptions || []],
-        paymentOptions: [
-          ...originalPlanProps?.paymentOptions || [],
-          ...suggestedPlanProps?.paymentOptions || []],
+        slug: originalPlanProps.slug || '',
+        financingOptions: originalPlanProps?.financingOptions || [],
+        paymentOptions: originalPlanProps?.paymentOptions || [],
       };
 
       return formatedPlanData;
@@ -455,7 +467,7 @@ export const fetchSuggestedPlan = async (planSlug, translationsObj = {}, version
       ...suggestedPlanData,
       planList: [
         ...suggestedPlanData?.plans?.original_plan?.plans || [],
-        ...suggestedPlanData?.plans?.suggested_plan?.plans || [],
+        ...suggestedPlanItems,
       ],
     };
   } catch (error) {
@@ -476,38 +488,46 @@ export const fetchSuggestedPlan = async (planSlug, translationsObj = {}, version
  * @param {String} plan Base plan slug
  * @returns {Promise<PlanExistenceObject>}
  */
-export const validatePlanExistence = (subscriptions, plan = '') => new Promise((resolve, reject) => {
+export const validatePlanExistence = async (subscriptions, plan = '') => {
   const planSlug = plan || BASE_PLAN;
   try {
-    getSuggestedPlan(planSlug, {}, true)
-      .then((planComparison) => {
-        const { original_plan: basePlan, suggested_plan: suggestedPlan } = planComparison;
+    const offers = await getSuggestedPlan(planSlug, {}, true);
+    const offerList = Array.isArray(offers) ? offers : [];
+    const basePlan = offerList[0]?.original_plan || {};
+    const suggestedPlans = offerList.map((offer) => offer?.suggested_plan).filter((item) => item?.slug);
+    const suggestedPlan = suggestedPlans[0] || {};
 
-        const hasBasePlan = subscriptions.some((s) => s?.plans?.[0]?.slug === basePlan?.slug);
-        const hasASuggestedPlan = subscriptions.some((s) => s?.plans?.[0]?.slug === suggestedPlan?.slug);
+    const hasBasePlan = subscriptions.some((s) => s?.plans?.[0]?.slug === basePlan?.slug);
+    const hasASuggestedPlan = suggestedPlans.some((item) => (
+      subscriptions.some((s) => s?.plans?.[0]?.slug === item?.slug)
+    ));
+    const hasAllSuggestedPlans = suggestedPlans.length > 0 && suggestedPlans.every((item) => (
+      subscriptions.some((s) => s?.plans?.[0]?.slug === item?.slug)
+    ));
 
-        resolve({
-          basePlan,
-          suggestedPlan,
-          hasBasePlan,
-          hasASuggestedPlan,
-          allSubscriptions: subscriptions,
-        });
-      })
-      .catch((error) => {
-        reject(error);
-      });
+    return {
+      basePlan,
+      suggestedPlan,
+      suggestedPlans,
+      originalPlanSlug: planSlug,
+      hasBasePlan,
+      hasASuggestedPlan,
+      hasAllSuggestedPlans,
+      allSubscriptions: subscriptions,
+    };
   } catch (error) {
-    reject(error);
-    resolve({
+    return {
       basePlan: {},
       suggestedPlan: {},
+      suggestedPlans: [],
+      originalPlanSlug: planSlug,
       hasBasePlan: false,
       hasASuggestedPlan: false,
-      allSubscriptions: {},
-    });
+      hasAllSuggestedPlans: false,
+      allSubscriptions: subscriptions,
+    };
   }
-});
+};
 
 /**
  * @returns {Promise<object>} // List of user subscriptions
