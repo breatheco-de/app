@@ -6,7 +6,7 @@ import {
 } from '@chakra-ui/react';
 import NextLink from 'next/link';
 import {
-  useState, memo, useEffect,
+  useState, memo, useEffect, useMemo,
 } from 'react';
 import useTranslation from 'next-translate/useTranslation';
 import { useRouter } from 'next/router';
@@ -45,6 +45,27 @@ function Navbar({ translations, pageProps }) {
   const { state } = useCohortHandler();
   const { cohortSession } = state;
   const { allSubscriptions } = useSubscriptions();
+  const accessibleCohortIds = useMemo(() => {
+    const ids = new Set((cohorts || []).map((cohort) => cohort?.id).filter(Boolean));
+
+    (allSubscriptions || []).forEach((subscription) => {
+      const cancelledButValid = subscription?.status === 'CANCELLED' && (
+        (subscription.valid_until && new Date(subscription.valid_until) > new Date())
+        || (subscription.next_payment_at && new Date(subscription.next_payment_at) > new Date())
+      );
+      const canJoin = subscription?.status === 'ACTIVE'
+        || subscription?.status === 'FULLY_PAID'
+        || cancelledButValid;
+
+      if (!canJoin) return;
+
+      (subscription?.selected_cohort_set?.cohorts || []).forEach((cohort) => {
+        if (cohort?.id) ids.add(cohort.id);
+      });
+    });
+
+    return ids;
+  }, [cohorts, allSubscriptions]);
   const {
     showMarketingNavigation,
     showDynamicCourses,
@@ -253,12 +274,17 @@ function Navbar({ translations, pageProps }) {
     const selfPacedIndex = item.mainMenu.findIndex((sub) => sub.id === 'self-paced-options');
     if (selfPacedIndex === -1 || !Array.isArray(item.mainMenu[selfPacedIndex]?.subMenu)) return item;
 
+    const coursesWithAccess = coursesArray.map((course) => ({
+      ...course,
+      hasCourseAccess: Boolean(course?.cohort?.id && accessibleCohortIds.has(course.cohort.id)),
+    }));
+
     const newMainMenu = item.mainMenu.map((menuItem, index) => {
       if (index === selfPacedIndex) {
         return {
           ...menuItem,
           subMenu: [
-            ...coursesArray,
+            ...coursesWithAccess,
             ...menuItem.subMenu,
           ],
         };
