@@ -19,6 +19,7 @@ import useStyle from '../../hooks/useStyle';
 import { ArrowDown } from '../Icon/components';
 import { getColorVariations } from '../../utils';
 import LearnMegaMenu from './LearnMegaMenu';
+import NavCourseBadge from './NavCourseBadge';
 
 const generateNavItemUrl = (item, parentId = null) => {
   const baseHref = item.asPath || item.href || '#';
@@ -174,8 +175,9 @@ function DesktopNavItem({ item }) {
                                   color={fontColor2}
                                   fontSize="sm"
                                 >
-                                  <Flex align="center" justify="space-between">
+                                  <Flex align="center">
                                     {subMenuItem.label}
+                                    <NavCourseBadge show={subMenuItem.hasCourseAccess} />
                                   </Flex>
                                 </NextChakraLink>
                               )
@@ -239,6 +241,7 @@ DesktopNavItem.propTypes = {
         href: PropTypes.string,
         asPath: PropTypes.string,
         type: PropTypes.string,
+        hasCourseAccess: PropTypes.bool,
       })),
     })),
     subMenu: PropTypes.arrayOf(PropTypes.shape({
@@ -246,6 +249,7 @@ DesktopNavItem.propTypes = {
       href: PropTypes.string,
       asPath: PropTypes.string,
       type: PropTypes.string,
+      hasCourseAccess: PropTypes.bool,
     })),
     slug: PropTypes.string,
     with_popover: PropTypes.objectOf(PropTypes.oneOfType([PropTypes.any])),
