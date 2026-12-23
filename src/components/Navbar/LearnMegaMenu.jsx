@@ -18,6 +18,7 @@ import useStyle from '../../hooks/useStyle';
 import { ArrowDown } from '../Icon/components';
 import { parseQuerys } from '../../utils/url';
 import { getColorVariations } from '../../utils';
+import NavCourseBadge from './NavCourseBadge';
 
 const withCtaPlacement = (href, placement) => `${href}${parseQuerys({ internal_cta_placement: placement }, href.includes('?'))}`;
 
@@ -125,16 +126,18 @@ function LearnMegaMenu({ item }) {
                           <NextChakraLink
                             key={course.href || course.label}
                             href={withCtaPlacement(course.href, `navbar-${item.id}-${activeCategory.id}`)}
-                            display="block"
                             py={1}
                             px={2}
                             ml={-2}
                             borderRadius="md"
                             fontSize="sm"
                             color={fontColor2}
+                            display="flex"
+                            alignItems="center"
                             _hover={{ color: itemTextColor, textDecoration: 'none' }}
                           >
                             {course.label}
+                            <NavCourseBadge show={course.hasCourseAccess} />
                           </NextChakraLink>
                         ))}
                       </Flex>
@@ -164,6 +167,7 @@ LearnMegaMenu.propTypes = {
       subMenu: PropTypes.arrayOf(PropTypes.shape({
         label: PropTypes.string,
         href: PropTypes.string,
+        hasCourseAccess: PropTypes.bool,
       })),
     })),
   }).isRequired,

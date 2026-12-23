@@ -18,6 +18,7 @@ import NextChakraLink from '../NextChakraLink';
 import Icon from '../Icon';
 import { isAbsoluteUrl } from '../../utils/url';
 import useStyle from '../../hooks/useStyle';
+import NavCourseBadge from './NavCourseBadge';
 
 function MobileItem({
   label, subMenu, href, onClickLink, description, icon, with_popover: withPopover, image,
@@ -195,8 +196,11 @@ function MobileItem({
                   style={{ textDecoration: 'none' }}
                   py={2}
                   href={child.href}
+                  display="flex"
+                  alignItems="center"
                 >
                   {child.label}
+                  <NavCourseBadge show={child.hasCourseAccess} />
                 </NextChakraLink>
               );
             })}
@@ -216,6 +220,7 @@ MobileItem.propTypes = {
       label: PropTypes.string,
       subLabel: PropTypes.string,
       href: PropTypes.string,
+      hasCourseAccess: PropTypes.bool,
     }),
   ),
   with_popover: PropTypes.objectOf(PropTypes.oneOfType([PropTypes.any])),
