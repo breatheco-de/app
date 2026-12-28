@@ -4,5 +4,8 @@
     "payment-success": "Información de pago cambiada exitosamente!",
     "card decline": "Error al actualizar la tarjeta",
     "no-sub-owner": "Debes ser el propietario de esta suscripción para acceder a esta página",
-    "go-to-user-subs": "Ir a mis suscripciones"
+    "go-to-user-subs": "Ir a mis suscripciones",
+    "loading-academy": "Cargando datos de pago...",
+    "missing-academy": "No pudimos encontrar una academia para actualizar esta tarjeta. Abre esta página desde tu suscripción o contacta a soporte.",
+    "missing-token": "No pudimos leer los datos de la tarjeta. Inténtalo de nuevo."
 }
